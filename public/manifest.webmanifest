@@ -1,0 +1,14 @@
+{
+  "name": "Galaxy AutoParts Inventory",
+  "short_name": "Galaxy Parts",
+  "description": "Inventory and stock tracking for Indian two-wheeler and three-wheeler spare parts.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f7f4",
+  "theme_color": "#244b3b",
+  "icons": [
+    { "src": "/app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

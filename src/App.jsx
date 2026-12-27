@@ -1,0 +1,151 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowUpDown, Bike, Boxes, CircleAlert, CircleCheck, CircleOff, IndianRupee, Orbit, Pencil, Plus, RotateCcw, Search, Settings2, SlidersHorizontal, Smartphone, Trash2, X } from 'lucide-react';
+import { formatRupees, getPartStatus, normalizePart, seedParts } from './data.js';
+
+const STORAGE_KEY = 'parts-desk.inventory.v1';
+const EMPTY_FILTERS = { type: 'All types', brand: 'All brands', category: 'All categories', status: 'All statuses' };
+
+function readParts() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    return Array.isArray(stored) ? stored.map((part, index) => normalizePart(part, `saved-${index + 1}`)) : seedParts;
+  } catch { return seedParts; }
+}
+
+function SummaryCard({ title, value, note, tone, icon: Icon }) {
+  return <article className={`summary-card ${tone}`}><div className="summary-top"><span>{title}</span><Icon size={18} /></div><strong>{value}</strong><small>{note}</small></article>;
+}
+
+function PartActions({ part, onQuantityChange, onEdit, onDelete }) {
+  return <div className="row-actions"><button className="quantity-action" title="Decrease quantity" aria-label={`Decrease ${part.name} quantity`} disabled={part.quantity === 0} onClick={() => onQuantityChange(part, -1)}>−</button><button className="quantity-action" title="Increase quantity" aria-label={`Increase ${part.name} quantity`} onClick={() => onQuantityChange(part, 1)}>+</button><button className="icon-button row-icon" title="Edit part" aria-label={`Edit ${part.name}`} onClick={() => onEdit(part)}><Pencil size={14} /></button><button className="icon-button row-icon delete-icon" title="Delete part" aria-label={`Delete ${part.name}`} onClick={() => onDelete(part)}><Trash2 size={14} /></button></div>;
+}
+
+function PartForm({ initialPart, existingParts, onClose, onSave }) {
+  const [form, setForm] = useState(initialPart ?? { name: '', number: '', type: 'Bike', brand: '', vehicle: '', category: '', quantity: 0, minimum: 1, rack: '', purchasePrice: 0, sellingPrice: 0, unit: 'piece', supplierName: '' });
+  const [error, setError] = useState('');
+  function update(event) {
+    const { name, value } = event.target;
+    setForm((current) => ({ ...current, [name]: ['quantity', 'minimum', 'purchasePrice', 'sellingPrice'].includes(name) ? Number(value) : value }));
+  }
+  function submit(event) {
+    event.preventDefault();
+    const number = form.number.trim().toUpperCase();
+    if (!form.name.trim() || !number || !form.category.trim() || !form.vehicle.trim()) { setError('Part name, number, category and compatible vehicle are required.'); return; }
+    if (existingParts.some((part) => part.number.toUpperCase() === number && part.id !== initialPart?.id)) { setError('That part number is already in the inventory. Use a unique part number.'); return; }
+    onSave(normalizePart({ ...form, id: initialPart?.id ?? crypto.randomUUID(), name: form.name.trim(), number, vehicle: form.vehicle.trim(), category: form.category.trim(), brand: form.brand.trim() || 'Universal' }));
+  }
+  return <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="part-modal" role="dialog" aria-modal="true" aria-labelledby="form-title">
+    <div className="modal-heading"><div><span className="eyebrow">INVENTORY RECORD</span><h2 id="form-title">{initialPart ? 'Edit part' : 'Add a part'}</h2></div><button className="icon-button" type="button" onClick={onClose} aria-label="Close form"><X size={19} /></button></div>
+    <form onSubmit={submit}><div className="form-grid">
+      <label className="field span-2">Part name<input autoFocus name="name" value={form.name} onChange={update} placeholder="e.g. Front brake pad set" /></label>
+      <label className="field">Part number<input name="number" value={form.number} onChange={update} placeholder="e.g. HRO-SPL-BRK01" /></label>
+      <label className="field">Brand<input name="brand" value={form.brand} onChange={update} placeholder="e.g. Hero" /></label>
+      <label className="field">Part type<select name="type" value={form.type} onChange={update}>{['Bike', 'Scooter', 'Moped', 'Three-Wheeler', 'Universal', 'Scooter (EV)'].map((type) => <option key={type}>{type}</option>)}</select></label>
+      <label className="field">Category<input name="category" value={form.category} onChange={update} placeholder="e.g. Brakes" /></label>
+      <label className="field span-2">Compatible vehicle<input name="vehicle" value={form.vehicle} onChange={update} placeholder="e.g. Hero Splendor Plus / HF Deluxe" /></label>
+      <label className="field">Unit<select name="unit" value={form.unit} onChange={update}>{['piece', 'pair', 'set', 'kit', 'bottle', 'pack', 'roll'].map((unit) => <option key={unit}>{unit}</option>)}</select></label>
+      <label className="field">Supplier<input name="supplierName" value={form.supplierName} onChange={update} placeholder="Optional" /></label>
+      <label className="field">Quantity<input type="number" min="0" step="1" name="quantity" value={form.quantity} onChange={update} /></label>
+      <label className="field">Minimum stock<input type="number" min="0" step="1" name="minimum" value={form.minimum} onChange={update} /></label>
+      <label className="field">Rack location<input name="rack" value={form.rack} onChange={update} placeholder="e.g. A1" /></label>
+      <div className="field-pair"><label className="field">Buy price<input type="number" min="0" step="1" name="purchasePrice" value={form.purchasePrice} onChange={update} /></label><label className="field">Sell price<input type="number" min="0" step="1" name="sellingPrice" value={form.sellingPrice} onChange={update} /></label></div>
+    </div>{error && <p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button className="button button-quiet" type="button" onClick={onClose}>Cancel</button><button className="button button-primary" type="submit">{initialPart ? 'Save changes' : 'Add to inventory'}</button></div></form>
+  </section></div>;
+}
+
+function Filter({ label, value, options, onChange }) {
+  return <label className="select-filter"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}>{options.map((option) => <option key={option}>{option}</option>)}</select></label>;
+}
+
+export default function App() {
+  const [parts, setParts] = useState(readParts);
+  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [sort, setSort] = useState({ key: 'name', direction: 'asc' });
+  const [editing, setEditing] = useState(null);
+  const [showForm, setShowForm] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
+  useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(parts)), [parts]);
+  useEffect(() => {
+    const captureInstallPrompt = (event) => { event.preventDefault(); setInstallPrompt(event); };
+    window.addEventListener('beforeinstallprompt', captureInstallPrompt);
+    return () => window.removeEventListener('beforeinstallprompt', captureInstallPrompt);
+  }, []);
+
+  const summary = useMemo(() => parts.reduce((counts, part) => { counts[getPartStatus(part)] += 1; return counts; }, { Available: 0, 'Low Stock': 0, 'Out of Stock': 0 }), [parts]);
+  const estimatedReorderCost = useMemo(() => parts.reduce((total, part) => {
+    if (getPartStatus(part) === 'Available') return total;
+    const suggestedQuantity = Math.max(part.minimum * 2 - part.quantity, part.minimum);
+    return total + suggestedQuantity * part.purchasePrice;
+  }, 0), [parts]);
+  const options = useMemo(() => ({ types: [...new Set(parts.map((part) => part.type))].sort(), brands: [...new Set(parts.map((part) => part.brand))].sort(), categories: [...new Set(parts.map((part) => part.category))].sort() }), [parts]);
+  const visible = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return parts.filter((part) => (!term || matchesSearch(part, term))
+      && (filters.type === 'All types' || part.type === filters.type) && (filters.brand === 'All brands' || part.brand === filters.brand)
+      && (filters.category === 'All categories' || part.category === filters.category) && (filters.status === 'All statuses' || getPartStatus(part) === filters.status))
+      .sort((a, b) => { const x = a[sort.key], y = b[sort.key]; const n = typeof x === 'number' ? x - y : String(x).localeCompare(String(y)); return sort.direction === 'asc' ? n : -n; });
+  }, [parts, query, filters, sort]);
+  function savePart(part) {
+    if (editing) setParts((current) => current.map((item) => item.number === editing.number ? part : item));
+    else setParts((current) => [{ ...part, id: crypto.randomUUID() }, ...current]);
+    setShowForm(false); setEditing(null);
+  }
+  function changeQuantity(part, amount) { setParts((current) => current.map((item) => item.number === part.number ? normalizePart({ ...item, quantity: Math.max(0, item.quantity + amount) }) : item)); }
+  function deletePart(part) { if (window.confirm(`Remove ${part.name} (${part.number}) from inventory?`)) setParts((current) => current.filter((item) => item.number !== part.number)); }
+  function openEdit(part) { setEditing(part); setShowForm(true); }
+  function resetDemoData() {
+    if (window.confirm('Replace this saved inventory with the latest 111-part sample catalog? Your current inventory changes will be lost.')) {
+      localStorage.removeItem(STORAGE_KEY);
+      setParts(seedParts);
+      setFilters(EMPTY_FILTERS);
+      setQuery('');
+    }
+  }
+  async function installApp() {
+    if (!installPrompt) { setShowInstallHelp(true); return; }
+    await installPrompt.prompt();
+    setInstallPrompt(null);
+  }
+  function updateFilter(key, value) { setFilters((current) => ({ ...current, [key]: value })); }
+  function toggleSort(key) { setSort((current) => ({ key, direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc' })); }
+  function closeForm() { setShowForm(false); setEditing(null); }
+  const hasFilters = query !== '' || Object.values(filters).some((value) => !value.startsWith('All '));
+
+  return <main className="app-shell">
+    <header className="topbar"><a className="brand-mark" href="#top" aria-label="Galaxy AutoParts home"><Orbit size={21} /></a><div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div><div className="topbar-right"><span className="saved-indicator"><span /> Saved on this device</span><div className="header-actions"><button className="button button-outline" title="Install app" aria-label="Install app" onClick={installApp}><Smartphone size={15} /><span className="action-label">Install</span></button><details className="settings-menu"><summary title="Settings" aria-label="Settings"><Settings2 size={16} /></summary><button type="button" onClick={resetDemoData}><RotateCcw size={14} /> Reset demo data</button></details><button className="button button-primary add-button" onClick={() => setShowForm(true)}><Plus size={17} /><span className="action-label">Add part</span></button></div></div></header>
+    <section className="page-heading" id="top"><div className="heading-copy"><span className="eyebrow"><Bike size={14} /> GALAXY AUTOPARTS SHOP</span><h1>Inventory</h1><p>Know what’s on the shelf, what needs a reorder, and where every part lives.</p></div><div className="heading-meta"><span>EST. REORDER COST</span><strong>₹{formatRupees(estimatedReorderCost)} <small>to restock</small></strong></div></section>
+    <section className="summary-grid" aria-label="Inventory summary">
+      <SummaryCard title="Total parts" value={parts.length} note="Across all categories" tone="tone-neutral" icon={Boxes} /><SummaryCard title="Available" value={summary.Available} note="Above minimum stock" tone="tone-green" icon={CircleCheck} /><SummaryCard title="Low stock" value={summary['Low Stock']} note="Reorder recommended" tone="tone-amber" icon={CircleAlert} /><SummaryCard title="Out of stock" value={summary['Out of Stock']} note="Needs replenishment" tone="tone-red" icon={CircleOff} />
+    </section>
+    <section className="inventory-section" aria-labelledby="parts-heading">
+      <div className="section-heading"><div><span className="eyebrow">PARTS CATALOG</span><h2 id="parts-heading">All parts <span>{visible.length}</span></h2></div><div className="section-tools"><span className="updated-label"><IndianRupee size={13} /> Prices in INR</span><button className="button button-outline" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }} disabled={!hasFilters}><SlidersHorizontal size={15} /> Clear filters</button></div></div>
+      <div className="filter-bar"><label className="search-box"><Search size={17} /><input aria-label="Search parts" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, part no. or vehicle" /><kbd>⌘ K</kbd></label><div className="filter-selects">
+        <Filter label="TYPE" value={filters.type} options={['All types', ...options.types]} onChange={(v) => updateFilter('type', v)} /><Filter label="VEHICLE BRAND" value={filters.brand} options={['All brands', ...options.brands]} onChange={(v) => updateFilter('brand', v)} /><Filter label="CATEGORY" value={filters.category} options={['All categories', ...options.categories]} onChange={(v) => updateFilter('category', v)} /><Filter label="STATUS" value={filters.status} options={['All statuses', 'Available', 'Low Stock', 'Out of Stock']} onChange={(v) => updateFilter('status', v)} />
+      </div></div>
+      <div className="table-wrap"><table><thead><tr><th><button onClick={() => toggleSort('name')}>PART <ArrowUpDown size={12} /></button></th><th><button onClick={() => toggleSort('number')}>PART NUMBER <ArrowUpDown size={12} /></button></th><th>COMPATIBLE VEHICLE</th><th>CATEGORY</th><th>UNIT</th><th className="align-right"><button onClick={() => toggleSort('quantity')}>QTY / MIN <ArrowUpDown size={12} /></button></th><th>RACK</th><th className="align-right">PRICES</th><th>STATUS</th><th aria-label="Actions" /></tr></thead><tbody>
+        {visible.map((part) => { const status = getPartStatus(part); return <tr key={part.number}>
+          <td><div className="part-name">{part.name}</div><div className="part-subline">{part.brand} <span>·</span> {part.type}</div></td><td><code>{part.number}</code></td><td className="vehicle-cell" title={part.vehicle}>{part.vehicle}</td><td><span className="category-label">{part.category}</span></td><td>{part.unit}</td><td className="align-right"><div className={`quantity ${status === 'Out of Stock' ? 'quantity-empty' : ''}`}>{part.quantity}<span> / {part.minimum}</span></div></td><td><span className="rack-label">{part.rack || '—'}</span></td><td className="align-right price-cell"><div className="price-stack"><span><small>Buy</small> ₹{formatRupees(part.purchasePrice)}</span><span><small>Sell</small> ₹{formatRupees(part.sellingPrice)}</span></div></td><td><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td><td><PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} /></td>
+        </tr>; })}
+      </tbody></table>{visible.length === 0 && <div className="empty-state"><Search size={22} /><strong>No matching parts</strong><span>Try a different search or clear the selected filters.</span></div>}</div>
+      <div className="mobile-catalog">{visible.map((part) => { const status = getPartStatus(part); return <article className="mobile-part" key={part.number}>
+        <div className="mobile-part-head"><div><div className="part-name">{part.name}</div><code>{part.number}</code></div><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></div>
+        <p className="mobile-vehicle">{part.vehicle}</p><div className="mobile-part-meta">{part.brand} · {part.type} · {part.category}</div>
+        <div className="mobile-part-grid"><span>QTY / MIN<b>{part.quantity} {part.unit} / {part.minimum}</b></span><span>RACK<b>{part.rack || '—'}</b></span><span>BUY<b>₹{formatRupees(part.purchasePrice)}</b></span><span>SELL<b>₹{formatRupees(part.sellingPrice)}</b></span></div>
+        <PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} />
+      </article>; })}</div>
+      <footer className="table-footer"><span>Showing <strong>{visible.length}</strong> of <strong>{parts.length}</strong> parts</span><span>Stock status updates automatically from quantity and minimum</span></footer>
+    </section>
+    <footer className="app-footer"><span>GALAXY AUTOPARTS <span className="footer-dot">·</span> SAMPLE CATALOG</span><span>Reference prices only. Confirm supplier rates before purchase.</span></footer>
+    {showForm && <PartForm initialPart={editing} existingParts={parts} onClose={closeForm} onSave={savePart} />}
+    {showInstallHelp && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowInstallHelp(false)}><section className="part-modal install-modal" role="dialog" aria-modal="true" aria-labelledby="install-title"><div className="modal-heading"><div><span className="eyebrow">GALAXY AUTOPARTS</span><h2 id="install-title">Install on your device</h2></div><button className="icon-button" onClick={() => setShowInstallHelp(false)} aria-label="Close install help"><X size={19} /></button></div><p><strong>iPhone or iPad:</strong> open this page in Safari, tap Share, then choose Add to Home Screen.</p><p><strong>Android:</strong> open this page in Chrome and choose Install app from the browser menu.</p><p><strong>Computer:</strong> use the install icon in your browser’s address bar when available.</p><div className="modal-actions"><button className="button button-primary" onClick={() => setShowInstallHelp(false)}>Done</button></div></section></div>}
+  </main>;
+}
+
+function matchesSearch(part, term) {
+  const searchable = [part.name, part.number, part.brand, part.vehicle, part.category, part.type, part.unit, part.notes].join(' ').toLowerCase();
+  const words = new Set(searchable.split(/[^a-z0-9.]+/).filter(Boolean));
+  const aliases = { wire: ['cable'], indicator: ['turn signal'], turn: ['indicator'], signal: ['indicator'], bearing: ['wheel bearing', 'cone set'], oil: ['engine oil', 'gear oil', 'fork oil'], lever: ['clutch lever', 'brake lever'] };
+  return term.split(/\s+/).every((word) => words.has(word) || aliases[word]?.some((alias) => searchable.includes(alias)));
+}
