@@ -80,7 +80,7 @@ button, input, select { font: inherit; } button { cursor: pointer; } button:disa
 	.select-filter select { min-width: 0; max-width: none; flex: 1; overflow: hidden; text-overflow: ellipsis; font-size: 10px; }
 	.mobile-clear { grid-column: 1 / -1; min-height: 38px; display: block; border: 0; border-radius: 4px; color: #52675a; background: #edf3ee; font-size: 11px; font-weight: 600; }
 	.mobile-part { padding: 10px 11px; }
-	.inventory-section .mobile-catalog { max-height: calc(100dvh - 70px); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+	.inventory-section .mobile-catalog { position: sticky; top: 62px; z-index: 10; max-height: calc(100dvh - 116px); overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; background: #fff; }
 	.mobile-part-head { gap: 6px; }
 	.mobile-part-head>div { min-width: 0; }
 	.mobile-part-head .part-name { font-size: 12px; line-height: 1.3; overflow-wrap: anywhere; }
