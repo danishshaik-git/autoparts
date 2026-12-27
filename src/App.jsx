@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpDown, Bike, Boxes, CircleAlert, CircleCheck, CircleOff, IndianRupee, Orbit, Pencil, Plus, RotateCcw, Search, Settings2, SlidersHorizontal, Smartphone, Trash2, X } from 'lucide-react';
+import { ArrowUpDown, Bike, Boxes, CircleAlert, CircleCheck, CircleOff, Eye, IndianRupee, Orbit, Pencil, Plus, RotateCcw, Search, Settings2, SlidersHorizontal, Smartphone, Trash2, X } from 'lucide-react';
 import { formatRupees, getPartStatus, normalizePart, seedParts } from './data.js';
 
 const STORAGE_KEY = 'parts-desk.inventory.v1';
+const HIDE_BUY_PRICES_KEY = 'parts-desk.hide-buy-prices';
 const EMPTY_FILTERS = { type: 'All types', brand: 'All brands', category: 'All categories', status: 'All statuses' };
 
 function readParts() {
@@ -57,6 +58,11 @@ function Filter({ label, value, options, onChange }) {
   return <label className="select-filter"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}>{options.map((option) => <option key={option}>{option}</option>)}</select></label>;
 }
 
+function formatQuantity(part) {
+  const units = { piece: 'pcs', pair: 'pair', set: 'set', kit: 'kit', bottle: 'bottle', pack: 'pack', roll: 'roll' };
+  return `${part.quantity} ${units[part.unit] ?? part.unit} · Min ${part.minimum}`;
+}
+
 export default function App() {
   const [parts, setParts] = useState(readParts);
   const [query, setQuery] = useState('');
@@ -66,7 +72,10 @@ export default function App() {
   const [showForm, setShowForm] = useState(false);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [showInstallHelp, setShowInstallHelp] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [hideBuyPrices, setHideBuyPrices] = useState(() => localStorage.getItem(HIDE_BUY_PRICES_KEY) === 'true');
   useEffect(() => localStorage.setItem(STORAGE_KEY, JSON.stringify(parts)), [parts]);
+  useEffect(() => localStorage.setItem(HIDE_BUY_PRICES_KEY, String(hideBuyPrices)), [hideBuyPrices]);
   useEffect(() => {
     const captureInstallPrompt = (event) => { event.preventDefault(); setInstallPrompt(event); };
     window.addEventListener('beforeinstallprompt', captureInstallPrompt);
@@ -112,27 +121,28 @@ export default function App() {
   function toggleSort(key) { setSort((current) => ({ key, direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc' })); }
   function closeForm() { setShowForm(false); setEditing(null); }
   const hasFilters = query !== '' || Object.values(filters).some((value) => !value.startsWith('All '));
+  const activeFilterCount = Object.values(filters).filter((value) => !value.startsWith('All ')).length;
 
   return <main className="app-shell">
-    <header className="topbar"><a className="brand-mark" href="#top" aria-label="Galaxy AutoParts home"><Orbit size={21} /></a><div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div><div className="topbar-right"><span className="saved-indicator"><span /> Saved on this device</span><div className="header-actions"><button className="button button-outline" title="Install app" aria-label="Install app" onClick={installApp}><Smartphone size={15} /><span className="action-label">Install</span></button><details className="settings-menu"><summary title="Settings" aria-label="Settings"><Settings2 size={16} /></summary><button type="button" onClick={resetDemoData}><RotateCcw size={14} /> Reset demo data</button></details><button className="button button-primary add-button" onClick={() => setShowForm(true)}><Plus size={17} /><span className="action-label">Add part</span></button></div></div></header>
+    <header className="topbar"><a className="brand-mark" href="#top" aria-label="Galaxy AutoParts home"><Orbit size={21} /></a><div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div><div className="topbar-right"><span className="saved-indicator"><span /> Saved on this device</span><div className="header-actions"><button className="button button-outline" title="Install app" aria-label="Install app" onClick={installApp}><Smartphone size={15} /><span className="action-label">Install</span></button><details className="settings-menu"><summary title="Settings" aria-label="Settings"><Settings2 size={16} /></summary><label className="settings-option"><input type="checkbox" checked={hideBuyPrices} onChange={(event) => setHideBuyPrices(event.target.checked)} /><Eye size={14} /> Hide buy prices</label><button type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; resetDemoData(); }}><RotateCcw size={14} /> Reset demo data</button></details><button className="button button-primary add-button" onClick={() => setShowForm(true)}><Plus size={17} /><span className="action-label">Add part</span></button></div></div></header>
     <section className="page-heading" id="top"><div className="heading-copy"><span className="eyebrow"><Bike size={14} /> GALAXY AUTOPARTS SHOP</span><h1>Inventory</h1><p>Know what’s on the shelf, what needs a reorder, and where every part lives.</p></div><div className="heading-meta"><span>EST. REORDER COST</span><strong>₹{formatRupees(estimatedReorderCost)} <small>to restock</small></strong></div></section>
     <section className="summary-grid" aria-label="Inventory summary">
       <SummaryCard title="Total parts" value={parts.length} note="Across all categories" tone="tone-neutral" icon={Boxes} /><SummaryCard title="Available" value={summary.Available} note="Above minimum stock" tone="tone-green" icon={CircleCheck} /><SummaryCard title="Low stock" value={summary['Low Stock']} note="Reorder recommended" tone="tone-amber" icon={CircleAlert} /><SummaryCard title="Out of stock" value={summary['Out of Stock']} note="Needs replenishment" tone="tone-red" icon={CircleOff} />
     </section>
     <section className="inventory-section" aria-labelledby="parts-heading">
-      <div className="section-heading"><div><span className="eyebrow">PARTS CATALOG</span><h2 id="parts-heading">All parts <span>{visible.length}</span></h2></div><div className="section-tools"><span className="updated-label"><IndianRupee size={13} /> Prices in INR</span><button className="button button-outline" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }} disabled={!hasFilters}><SlidersHorizontal size={15} /> Clear filters</button></div></div>
-      <div className="filter-bar"><label className="search-box"><Search size={17} /><input aria-label="Search parts" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, part no. or vehicle" /><kbd>⌘ K</kbd></label><div className="filter-selects">
+      <div className="section-heading"><div><span className="eyebrow">PARTS CATALOG</span><h2 id="parts-heading">All parts {hasFilters && <span>{visible.length}</span>}</h2></div><div className="section-tools"><span className="updated-label"><IndianRupee size={13} /> Prices in INR</span><button className="button button-outline desktop-clear" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }} disabled={!hasFilters}><SlidersHorizontal size={15} /> Clear filters</button></div></div>
+      <div className="filter-bar"><label className="search-box"><Search size={17} /><input aria-label="Search parts" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, part no. or vehicle" /><kbd>⌘ K</kbd></label><button className="mobile-filter-toggle" aria-expanded={filtersOpen} aria-controls="inventory-filters" onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal size={16} /> Filters{activeFilterCount > 0 && <span>{activeFilterCount}</span>}</button><div className={`filter-selects${filtersOpen ? ' filters-open' : ''}`} id="inventory-filters">
         <Filter label="TYPE" value={filters.type} options={['All types', ...options.types]} onChange={(v) => updateFilter('type', v)} /><Filter label="VEHICLE BRAND" value={filters.brand} options={['All brands', ...options.brands]} onChange={(v) => updateFilter('brand', v)} /><Filter label="CATEGORY" value={filters.category} options={['All categories', ...options.categories]} onChange={(v) => updateFilter('category', v)} /><Filter label="STATUS" value={filters.status} options={['All statuses', 'Available', 'Low Stock', 'Out of Stock']} onChange={(v) => updateFilter('status', v)} />
-      </div></div>
+      </div>{hasFilters && <button className="mobile-clear" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }}>Clear filters</button>}</div>
       <div className="table-wrap"><table><thead><tr><th><button onClick={() => toggleSort('name')}>PART <ArrowUpDown size={12} /></button></th><th><button onClick={() => toggleSort('number')}>PART NUMBER <ArrowUpDown size={12} /></button></th><th>COMPATIBLE VEHICLE</th><th>CATEGORY</th><th>UNIT</th><th className="align-right"><button onClick={() => toggleSort('quantity')}>QTY / MIN <ArrowUpDown size={12} /></button></th><th>RACK</th><th className="align-right">PRICES</th><th>STATUS</th><th aria-label="Actions" /></tr></thead><tbody>
         {visible.map((part) => { const status = getPartStatus(part); return <tr key={part.number}>
-          <td><div className="part-name">{part.name}</div><div className="part-subline">{part.brand} <span>·</span> {part.type}</div></td><td><code>{part.number}</code></td><td className="vehicle-cell" title={part.vehicle}>{part.vehicle}</td><td><span className="category-label">{part.category}</span></td><td>{part.unit}</td><td className="align-right"><div className={`quantity ${status === 'Out of Stock' ? 'quantity-empty' : ''}`}>{part.quantity}<span> / {part.minimum}</span></div></td><td><span className="rack-label">{part.rack || '—'}</span></td><td className="align-right price-cell"><div className="price-stack"><span><small>Buy</small> ₹{formatRupees(part.purchasePrice)}</span><span><small>Sell</small> ₹{formatRupees(part.sellingPrice)}</span></div></td><td><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td><td><PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} /></td>
+          <td><div className="part-name">{part.name}</div><div className="part-subline">{part.brand} <span>·</span> {part.type}</div></td><td><code>{part.number}</code></td><td className="vehicle-cell" title={part.vehicle}>{part.vehicle}</td><td><span className="category-label">{part.category}</span></td><td>{part.unit}</td><td className="align-right"><div className={`quantity ${status === 'Out of Stock' ? 'quantity-empty' : ''}`}>{part.quantity}<span> / {part.minimum}</span></div></td><td><span className="rack-label">{part.rack || '—'}</span></td><td className="align-right price-cell"><div className="price-stack">{!hideBuyPrices && <span><small>Buy</small> ₹{formatRupees(part.purchasePrice)}</span>}<span><small>Sell</small> ₹{formatRupees(part.sellingPrice)}</span></div></td><td><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td><td><PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} /></td>
         </tr>; })}
       </tbody></table>{visible.length === 0 && <div className="empty-state"><Search size={22} /><strong>No matching parts</strong><span>Try a different search or clear the selected filters.</span></div>}</div>
-      <div className="mobile-catalog">{visible.map((part) => { const status = getPartStatus(part); return <article className="mobile-part" key={part.number}>
+      <div className="mobile-catalog">{visible.map((part) => { const status = getPartStatus(part); const metadata = [...new Set([part.brand, part.type, part.category].filter(Boolean))]; return <article className="mobile-part" key={part.number}>
         <div className="mobile-part-head"><div><div className="part-name">{part.name}</div><code>{part.number}</code></div><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></div>
-        <p className="mobile-vehicle">{part.vehicle}</p><div className="mobile-part-meta">{part.brand} · {part.type} · {part.category}</div>
-        <div className="mobile-part-grid"><span>QTY / MIN<b>{part.quantity} {part.unit} / {part.minimum}</b></span><span>RACK<b>{part.rack || '—'}</b></span><span>BUY<b>₹{formatRupees(part.purchasePrice)}</b></span><span>SELL<b>₹{formatRupees(part.sellingPrice)}</b></span></div>
+        <p className="mobile-vehicle">{part.vehicle}</p><div className="mobile-part-meta">{metadata.join(' · ')}</div>
+        <div className="mobile-part-grid"><span>STOCK<b>{formatQuantity(part)}</b></span><span>RACK<b>{part.rack || '—'}</b></span>{!hideBuyPrices && <span>BUY<b>₹{formatRupees(part.purchasePrice)}</b></span>}<span>SELL<b>₹{formatRupees(part.sellingPrice)}</b></span></div>
         <PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} />
       </article>; })}</div>
       <footer className="table-footer"><span>Showing <strong>{visible.length}</strong> of <strong>{parts.length}</strong> parts</span><span>Stock status updates automatically from quantity and minimum</span></footer>
