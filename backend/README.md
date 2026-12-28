@@ -269,3 +269,28 @@ Error handling:
 - `409`: insufficient stock (removal would make quantity negative); no movement is created and quantity remains unchanged.
 
 Note: `reason` and `note` are optional in the API request (trimmed; blank becomes `null`). Because `stock_movements.reason` is `NOT NULL` and non-blank in PostgreSQL, when `reason` is omitted or blank it is stored as a default label derived from `movement_type` (e.g. `Stock in`).
+
+## Catalog Seed Audit (Dry-Run Only)
+
+The canonical sample catalog lives at `backend/data/catalog_seed.csv` (111 records: **45** original parts from `src/data.js` + **66** expanded parts from `src/expanded-catalog.csv`). It is generated reproducibly from the frontend catalog logic with:
+
+```sh
+node scripts/export-catalog-seed.mjs
+```
+
+Audit `backend/data/catalog_seed.csv` against schema validation rules and current PostgreSQL rows without modifying the database:
+
+```sh
+cd backend
+.venv/bin/python scripts/seed_catalog.py
+```
+
+You can also pass a different CSV path with `--csv PATH`.
+
+Safety rules:
+- Default mode is **dry-run only** — no rows are inserted, updated, or deleted.
+- Rows containing `TEST` in `part_number` or `part_name` are excluded.
+- No fake supplier records (`Sample supplier`) are created; `supplier_id` remains `NULL`.
+- Free-text `type` and `compatible_vehicle` values are preserved and reported for manual mapping; no vehicle records or compatibility links are invented automatically.
+- Existing parts matched by case-insensitive trimmed `part_number` are never overwritten (preserving live quantities and prices).
+- Live database import is **not approved yet**; do not run with `--apply` until the audit report and mapping decisions are reviewed and approved.

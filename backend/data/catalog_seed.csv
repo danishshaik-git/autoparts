@@ -1,0 +1,112 @@
+part_name,part_number,brand,type,compatible_vehicle,category,quantity,minimum_stock,rack_location,purchase_price,selling_price,unit,notes
+Front Brake Pad Set,HRO-SPL-BRK01,Hero,Bike,Hero Splendor Plus / HF Deluxe,Brakes,14,5,A1,110,180,set,
+Rear Drum Brake Shoe,HRO-SPL-BRK02,Hero,Bike,Hero Splendor / Passion Pro,Brakes,4,6,A1,95,150,piece,
+Chain Sprocket Kit,HRO-SPL-CHN01,Hero,Bike,Hero Splendor Plus / iSmart,Drive Train,6,3,B2,520,720,kit,
+Clutch Plate Set (4 pcs),HRO-GLM-CLT01,Hero,Bike,Hero Glamour / Super Splendor,Engine,2,4,C1,280,420,set,
+Air Filter Element,HRO-HFD-FLT01,Hero,Bike,Hero HF Deluxe / Splendor,Filters,0,5,D1,85,135,piece,
+Accelerator Cable,HRO-PSN-CBL01,Hero,Bike,Hero Passion Pro / Glamour,Cables,10,4,E2,70,120,piece,
+CVT Drive Belt,HON-ACT-BLT01,Honda,Scooter,Honda Activa 6G / 5G / Dio,Drive Train,8,4,B1,340,490,piece,
+Variator Roller Weight Set,HON-ACT-ROL01,Honda,Scooter,Honda Activa 6G / 125,Transmission,3,4,C2,140,220,set,
+Rear Brake Shoe,HON-ACT-BRK01,Honda,Scooter,Honda Activa 6G / Aviator,Brakes,15,6,A2,105,165,piece,
+Air Filter Foam/Paper,HON-ACT-FLT01,Honda,Scooter,Honda Activa 6G / Dio,Filters,12,5,D1,115,175,piece,
+Spark Plug (CPR7EA),HON-SHN-IGN01,Honda,Bike,Honda Shine 125 / SP 125,Electrical,20,8,F1,75,120,piece,
+Front Fork Oil Seal,HON-UNI-SUS01,Honda,Bike,Honda Unicorn 160 / Shine,Suspension,0,4,G1,90,150,bottle,
+Side Mirror Set (L+R),HON-ACT-BDY01,Honda,Scooter,Honda Activa / Dio,Body,7,3,H1,190,290,set,
+Drive Belt,TVS-JUP-BLT01,TVS,Scooter,TVS Jupiter 110 / 125 / Ntorq,Drive Train,5,4,B1,320,460,piece,
+Headlight LED Assembly,TVS-JUP-LGT01,TVS,Scooter,TVS Jupiter 125,Electrical,2,2,F2,1250,1750,piece,
+Clutch Cable,TVS-APR-CBL01,TVS,Bike,TVS Apache RTR 160 / 180,Cables,9,4,E1,110,175,piece,
+Oil Filter Cartridge,TVS-APR-FLT01,TVS,Bike,TVS Apache RTR 160 4V / 200,Filters,11,5,D2,55,90,bottle,
+Rear Chain Sprocket Kit,TVS-X10-CHN01,TVS,Moped,TVS XL100 Heavy Duty,Drive Train,6,3,B2,440,620,kit,
+Front Brake Pad (Disc),BAJ-PLS-BRK01,Bajaj,Bike,Bajaj Pulsar 150 / 180 / 220,Brakes,10,4,A3,140,230,piece,
+Timing Chain Kit,BAJ-PLS-ENG01,Bajaj,Bike,Bajaj Pulsar 150 / Discover,Engine,3,3,C1,260,390,kit,
+Carburetor Repair Kit,BAJ-PLT-FUL01,Bajaj,Bike,Bajaj Platina 100 / CT 100,Fuel System,7,3,C3,130,210,kit,
+Rear Shock Absorber (Pair),BAJ-CT1-SUS01,Bajaj,Bike,Bajaj CT 100 / Platina,Suspension,0,2,G2,1180,1590,pair,
+Battery 12V 5Ah (MF),BAJ-PLS-BAT01,Bajaj,Bike,Bajaj Pulsar 150 / Apache RTR,Electrical,4,3,F3,920,1250,piece,
+Air Filter Element,YAM-FZS-FLT01,Yamaha,Bike,Yamaha FZ-S V3 / V4,Filters,8,4,D2,160,240,piece,
+Front Disc Brake Pad,YAM-R15-BRK01,Yamaha,Bike,Yamaha R15 V4 / MT-15,Brakes,5,3,A3,260,420,piece,
+Clutch Plate Set,YAM-FZS-CLT01,Yamaha,Bike,Yamaha FZ-S / FZ-X,Engine,2,3,C1,490,720,set,
+CVT Belt,YAM-RAY-BLT01,Yamaha,Scooter,Yamaha RayZR 125 / Fascino,Drive Train,4,4,B1,380,540,piece,
+Oil Filter Element,REN-CLS-FLT01,Royal Enfield,Bike,Royal Enfield Classic / Bullet 350,Filters,14,5,D3,85,135,bottle,
+Front Brake Pad Set,REN-HNT-BRK01,Royal Enfield,Bike,Royal Enfield Hunter / Meteor 350,Brakes,6,3,A4,290,460,set,
+Clutch Cable (Heavy Duty),REN-CLS-CBL01,Royal Enfield,Bike,Royal Enfield Classic 350 / Standard,Cables,3,4,E1,160,245,piece,
+Chain Lube Spray (150 ml),REN-UNI-LUB01,Royal Enfield,Bike,Royal Enfield Himalayan / Classic,Consumables,10,4,H2,165,250,bottle,
+Cone Set (Steering Bearing),REN-BLT-STR01,Royal Enfield,Bike,Royal Enfield Bullet / Classic 350,Steering,0,2,G1,390,580,set,
+Brake Shoe (Rear),SUZ-ACC-BRK01,Suzuki,Scooter,Suzuki Access 125 / Burgman,Brakes,9,4,A2,110,170,piece,
+Speedometer Cable,SUZ-ACC-CBL01,Suzuki,Scooter,Suzuki Access 125,Cables,5,3,E2,90,145,piece,
+Front Brake Pad (Disc),SUZ-GIX-BRK01,Suzuki,Bike,Suzuki Gixxer 155 / SF,Brakes,4,2,A3,190,295,piece,
+Clutch Plate Assembly,BAJ-RE4-CLT01,Bajaj,Three-Wheeler,Bajaj RE Compact 4S / Maxima,Engine,6,3,C4,580,820,piece,
+Gear Selector Cable,BAJ-RE4-CBL01,Bajaj,Three-Wheeler,Bajaj RE Compact (CNG/Petrol),Cables,3,4,E3,210,320,piece,
+Wheel Cylinder Kit,BAJ-RE4-BRK01,Bajaj,Three-Wheeler,Bajaj RE Compact / Optima,Brakes,8,3,A5,160,250,kit,
+Fuel Injector (CNG/Petrol),PIA-APE-FUL01,Piaggio,Three-Wheeler,Piaggio Ape City / Auto DX,Fuel System,1,2,C3,1650,2250,piece,
+Diesel Fuel Filter,PIA-APE-FLT01,Piaggio,Three-Wheeler,Piaggio Ape Xtra Diesel,Filters,10,5,D3,135,210,piece,
+Rear Axle Shaft,TVS-KNG-AXL01,TVS,Three-Wheeler,TVS King Deluxe / Duramax,Transmission,0,2,B3,1450,1980,piece,
+Propeller Shaft Cross,MAH-ALF-TRN01,Mahindra,Three-Wheeler,Mahindra Alfa Load / Passenger,Transmission,4,2,B3,290,430,piece,
+12V Horn (Universal),UNI-ALL-ELC01,Universal,Universal,"All Bikes, Scooters & Autos",Electrical,16,6,F2,110,175,piece,
+Engine Oil 4T 10W-30 (900 ml),UNI-ALL-OIL01,Universal,Universal,Hero / Honda / TVS Commuters,Oil & Fluids,24,10,H3,280,385,bottle,
+Front Brake Pad (EV),ATH-450-BRK01,Ather,Scooter (EV),Ather 450X / Ola S1 Pro,Brakes,3,3,A4,320,495,piece,
+Battery 12V 2.5Ah (MF),UNI-BAT-25AH,Universal,Bike,Hero Splendor / Passion / HF Deluxe,Electrical,6,3,F3,620,850,piece,Sample seed data - verify fitment and price
+Battery 12V 4Ah (MF),UNI-BAT-40AH,Universal,Scooter,Honda Activa / TVS Jupiter / Suzuki Access,Electrical,5,3,F3,780,1050,piece,Sample seed data - verify fitment and price
+Battery 12V 7Ah (MF),UNI-BAT-70AH,Universal,Three-Wheeler,Bajaj RE / Piaggio Ape,Electrical,3,2,F4,1250,1650,piece,Sample seed data - verify fitment and price
+Battery 12V 9Ah (MF),REN-BAT-90AH,Royal Enfield,Bike,Royal Enfield Classic / Bullet 350,Electrical,2,2,F4,1450,1900,piece,Sample seed data - verify fitment and price
+Engine Oil 4T 20W-40 (900 ml),UNI-OIL-2040,Universal,Universal,Hero / Honda / Bajaj / TVS commuter bikes,Oil & Fluids,18,8,H3,300,410,bottle,Sample seed data - verify grade and price
+Engine Oil 4T 20W-50 (1 L),UNI-OIL-2050,Universal,Universal,Bajaj Pulsar / TVS Apache / Royal Enfield,Oil & Fluids,12,6,H3,380,520,bottle,Sample seed data - verify grade and price
+Scooter Gear Oil (120 ml),UNI-OIL-GEAR,Universal,Scooter,Honda Activa / TVS Jupiter / Suzuki Access,Oil & Fluids,20,8,H4,65,100,bottle,Sample seed data - verify fitment and price
+Front Fork Oil (350 ml),UNI-OIL-FORK,Universal,Universal,Bikes and scooters with telescopic forks,Oil & Fluids,8,4,H4,130,190,bottle,Sample seed data - verify grade and price
+Brake Fluid DOT 4 (250 ml),UNI-FLD-DOT4,Universal,Universal,Disc-brake bikes and scooters,Oil & Fluids,10,4,H4,110,160,bottle,Sample seed data - verify specification and price
+Coolant (1 L),UNI-FLD-COOL,Universal,Universal,Liquid-cooled bikes,Oil & Fluids,2,3,H4,240,340,bottle,Sample seed data - verify specification and price
+Front Wheel Bearing 6201,UNI-BRG-6201,Universal,Bike,Hero Splendor / Passion / HF Deluxe,Bearings,16,6,G3,70,120,piece,Sample seed data - verify size and fitment
+Rear Wheel Bearing 6301,UNI-BRG-6301,Universal,Bike,Hero Splendor / Passion / HF Deluxe,Bearings,12,6,G3,95,155,piece,Sample seed data - verify size and fitment
+Steering Cone Set,HRO-SPL-STR01,Hero,Bike,Hero Splendor / Passion / HF Deluxe,Bearings,5,3,G1,180,270,set,Sample seed data - verify fitment and price
+Steering Cone Set,HON-ACT-STR01,Honda,Scooter,Honda Activa / Dio,Bearings,4,3,G1,210,320,set,Sample seed data - verify fitment and price
+Wheel Bearing Kit,HON-ACT-BRG01,Honda,Scooter,Honda Activa / Dio,Bearings,6,3,G3,160,250,kit,Sample seed data - verify fitment and price
+Clutch Release Bearing,BAJ-RE4-BRG01,Bajaj,Three-Wheeler,Bajaj RE Compact / Maxima,Bearings,4,2,G4,240,360,piece,Sample seed data - verify fitment and price
+Rear Axle Bearing,TVS-KNG-BRG01,TVS,Three-Wheeler,TVS King Deluxe / Duramax,Bearings,1,2,G4,280,420,piece,Sample seed data - verify fitment and price
+Clutch Cable,HRO-SPL-CBL01,Hero,Bike,Hero Splendor / HF Deluxe,Cables,12,5,E1,85,140,piece,Also searched as clutch wire; sample seed data
+Clutch Cable,BAJ-PLS-CBL01,Bajaj,Bike,Bajaj Pulsar 150 / 180,Cables,8,4,E1,110,175,piece,Also searched as clutch wire; sample seed data
+Rear Brake Cable,HON-ACT-CBL01,Honda,Scooter,Honda Activa / Dio,Cables,7,4,E2,120,190,piece,Sample seed data - verify fitment and price
+Accelerator Cable,HON-ACT-CBL02,Honda,Scooter,Honda Activa / Dio,Cables,6,3,E2,130,205,piece,Sample seed data - verify fitment and price
+Accelerator Cable,BAJ-RE4-CBL02,Bajaj,Three-Wheeler,Bajaj RE Compact,Cables,5,3,E3,150,235,piece,Sample seed data - verify fitment and price
+Clutch Cable,BAJ-RE4-CBL03,Bajaj,Three-Wheeler,Bajaj RE Compact / Maxima,Cables,4,3,E3,170,260,piece,Also searched as clutch wire; sample seed data
+Speedometer Cable,HRO-SPL-CBL02,Hero,Bike,Hero Splendor / HF Deluxe,Cables,9,4,E2,80,130,piece,Sample seed data - verify fitment and price
+Clutch Lever,BAJ-PLS-LVR01,Bajaj,Bike,Bajaj Pulsar 150 / 180 / TVS Apache,Controls,10,4,E4,90,150,piece,Sample seed data - verify side and fitment
+Brake Lever,HON-ACT-LVR01,Honda,Scooter,Honda Activa / TVS Jupiter,Controls,8,4,E4,95,155,piece,Sample seed data - verify side and fitment
+Lever Set,HRO-SPL-LVR01,Hero,Bike,Hero Splendor / HF Deluxe,Controls,6,3,E4,150,240,set,Sample seed data - verify fitment and price
+Handlebar Grip Set,UNI-CTL-GRP01,Universal,Universal,Bikes and scooters,Controls,15,6,E4,80,140,pair,Sample seed data - verify size and price
+Indicator Assembly,HRO-SPL-IND01,Hero,Bike,Hero Splendor / Passion,Lighting,8,4,F5,140,220,pair,Also searched as turn signal; sample seed data
+Indicator Assembly,HON-ACT-IND01,Honda,Scooter,Honda Activa / Dio,Lighting,6,3,F5,170,270,pair,Also searched as turn signal; sample seed data
+Indicator Assembly,BAJ-PLS-IND01,Bajaj,Bike,Bajaj Pulsar 150 / 180,Lighting,5,3,F5,180,290,pair,Also searched as turn signal; sample seed data
+Indicator Assembly,BAJ-RE4-IND01,Bajaj,Three-Wheeler,Bajaj RE Compact / Maxima,Lighting,0,2,F5,220,350,pair,Also searched as turn signal; sample seed data
+Indicator Bulb 12V 10W,UNI-LGT-BLB10,Universal,Universal,Bikes / scooters / three-wheelers,Lighting,40,15,F6,18,35,piece,Sample seed data - verify bulb type and price
+Tail Lamp Bulb 12V,UNI-LGT-TAIL,Universal,Universal,Bikes / scooters / three-wheelers,Lighting,25,10,F6,25,45,piece,Sample seed data - verify bulb type and price
+Headlight Bulb HS1 35/35W,UNI-LGT-HS1,Universal,Bike,Hero / Honda / Bajaj / TVS commuter bikes,Lighting,12,5,F6,85,140,piece,Sample seed data - verify bulb type and price
+Flasher Relay,UNI-ELC-FLS01,Universal,Universal,Bikes / scooters / three-wheelers,Electrical,10,4,F2,70,120,piece,Sample seed data - verify pin type and price
+Spark Plug (Long Thread),UNI-IGN-SPK01,Universal,Bike,Bajaj Pulsar / TVS Apache,Electrical,18,8,F1,95,150,piece,Sample seed data - verify plug code and fitment
+Ignition Coil,HRO-SPL-IGN01,Hero,Bike,Hero Splendor / HF Deluxe,Electrical,4,2,F2,260,390,piece,Sample seed data - verify fitment and price
+CDI Unit,HRO-SPL-IGN02,Hero,Bike,Hero Splendor / Passion,Electrical,0,2,F2,420,620,piece,Sample seed data - verify model year and fitment
+Regulator Rectifier,HON-ACT-ELC01,Honda,Scooter,Honda Activa / Dio,Electrical,4,2,F2,340,510,piece,Sample seed data - verify fitment and price
+Starter Relay,UNI-ELC-STR01,Universal,Universal,Self-start bikes and scooters,Electrical,7,3,F2,180,280,piece,Sample seed data - verify connector and price
+Fuse Set,UNI-ELC-FUS01,Universal,Universal,Bikes / scooters / three-wheelers,Electrical,30,10,F6,35,60,set,Sample seed data - verify fuse ratings and price
+Left Switch Assembly,HRO-SPL-SWT01,Hero,Bike,Hero Splendor / HF Deluxe,Controls,5,2,E5,240,370,piece,Sample seed data - verify model year and fitment
+Front Disc Plate,BAJ-PLS-BRK02,Bajaj,Bike,Bajaj Pulsar 150 / 180,Brakes,2,2,A3,650,920,piece,Sample seed data - verify diameter and fitment
+Master Cylinder Repair Kit,UNI-BRK-MCK01,Universal,Bike,Bajaj Pulsar / TVS Apache,Brakes,5,2,A4,150,240,kit,Sample seed data - verify bore size and fitment
+Brake Shoe Set,BAJ-RE4-BRK02,Bajaj,Three-Wheeler,Bajaj RE Compact / Maxima,Brakes,6,3,A5,320,470,set,Sample seed data - verify fitment and price
+Air Filter,BAJ-RE4-FLT01,Bajaj,Three-Wheeler,Bajaj RE Compact / Maxima,Filters,7,3,D3,180,270,piece,Sample seed data - verify fitment and price
+Oil Filter,BAJ-RE4-FLT02,Bajaj,Three-Wheeler,Bajaj RE Compact / Maxima,Filters,9,4,D3,95,150,piece,Sample seed data - verify fitment and price
+Fuel Filter,UNI-FUL-FLT01,Universal,Universal,Petrol bikes / scooters / three-wheelers,Filters,20,8,D4,45,80,piece,Sample seed data - verify hose size and price
+Piston Kit,HRO-SPL-ENG01,Hero,Bike,Hero Splendor / HF Deluxe,Engine,2,2,C5,520,760,kit,Sample seed data - verify bore size and fitment
+Gasket Kit,HRO-SPL-ENG02,Hero,Bike,Hero Splendor / HF Deluxe,Engine,5,2,C5,160,250,kit,Sample seed data - verify fitment and price
+Timing Chain Tensioner,BAJ-PLS-ENG02,Bajaj,Bike,Bajaj Pulsar 150 / 180,Engine,4,2,C1,190,290,piece,Sample seed data - verify fitment and price
+Clutch Hub,BAJ-PLS-CLT01,Bajaj,Bike,Bajaj Pulsar 150 / 180,Transmission,1,1,C1,480,700,piece,Sample seed data - verify fitment and price
+Front Fork Oil Seal,HRO-SPL-SUS01,Hero,Bike,Hero Splendor / HF Deluxe,Suspension,10,4,G1,75,125,pair,Sample seed data - verify fork size and fitment
+Rear Shock Bush Set,HRO-SPL-SUS02,Hero,Bike,Hero Splendor / Passion,Suspension,8,3,G2,70,120,set,Sample seed data - verify fitment and price
+Swingarm Bush Kit,HRO-SPL-SUS03,Hero,Bike,Hero Splendor / HF Deluxe,Suspension,5,2,G2,140,220,kit,Sample seed data - verify fitment and price
+Side Stand Spring,UNI-BDY-SPR01,Universal,Universal,Bikes and scooters,Body,14,5,H1,35,65,piece,Sample seed data - verify length and price
+Footrest Rubber Set,HRO-SPL-BDY01,Hero,Bike,Hero Splendor / HF Deluxe,Body,10,4,H1,90,150,set,Sample seed data - verify fitment and price
+Inner Tube 2.75-18,UNI-TYR-TUB01,Universal,Bike,Hero Splendor / HF Deluxe front,Tyres & Tubes,8,3,H5,210,320,piece,Sample seed data - verify tyre size and price
+Inner Tube 3.00-18,UNI-TYR-TUB02,Universal,Bike,Commuter bikes rear,Tyres & Tubes,0,3,H5,240,360,piece,Sample seed data - verify tyre size and price
+Tubeless Valve,UNI-TYR-VLV01,Universal,Universal,Tubeless bike and scooter wheels,Tyres & Tubes,25,10,H5,35,70,piece,Sample seed data - verify valve type and price
+Puncture Repair Kit,UNI-CON-PUN01,Universal,Universal,Bikes / scooters / three-wheelers,Consumables,12,5,H6,90,150,kit,Sample seed data - verify contents and price
+Carburetor Cleaner Spray,UNI-CON-CRB01,Universal,Universal,Petrol vehicles,Consumables,8,3,H6,180,270,bottle,Sample seed data - verify size and price
+Penetrating Oil Spray,UNI-CON-PEN01,Universal,Universal,Workshop use,Consumables,9,3,H6,160,240,bottle,Sample seed data - verify size and price
+Cable Tie Pack,UNI-CON-TIE01,Universal,Universal,Workshop use,Consumables,20,8,H6,45,80,pack,Sample seed data - verify pack size and price
+Insulation Tape,UNI-CON-TAP01,Universal,Universal,Electrical workshop use,Consumables,30,10,H6,20,40,roll,Sample seed data - verify size and price
