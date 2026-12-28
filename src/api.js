@@ -293,3 +293,61 @@ export function logout(options) {
 export function getCurrentUser(options) {
   return requestJson('/api/auth/me', options);
 }
+
+export function createSupplier(payload, options) {
+  return requestJson('/api/suppliers', {
+    ...options,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateSupplier(supplierId, payload, options) {
+  if (supplierId === undefined || supplierId === null || supplierId === '') {
+    throw new TypeError('updateSupplier requires a valid supplierId');
+  }
+  return requestJson(`/api/suppliers/${encodeURIComponent(supplierId)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function deleteSupplier(supplierId, options) {
+  if (supplierId === undefined || supplierId === null || supplierId === '') {
+    throw new TypeError('deleteSupplier requires a valid supplierId');
+  }
+  return requestJson(`/api/suppliers/${encodeURIComponent(supplierId)}`, {
+    ...options,
+    method: 'DELETE',
+  });
+}
+
+export function createVehicle(payload, options) {
+  return requestJson('/api/vehicles', {
+    ...options,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateVehicle(vehicleId, payload, options) {
+  if (vehicleId === undefined || vehicleId === null || vehicleId === '') {
+    throw new TypeError('updateVehicle requires a valid vehicleId');
+  }
+  return requestJson(`/api/vehicles/${encodeURIComponent(vehicleId)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function deleteVehicle(vehicleId, options) {
+  if (vehicleId === undefined || vehicleId === null || vehicleId === '') {
+    throw new TypeError('deleteVehicle requires a valid vehicleId');
+  }
+  return requestJson(`/api/vehicles/${encodeURIComponent(vehicleId)}`, {
+    ...options,
+    method: 'DELETE',
+  });
+}

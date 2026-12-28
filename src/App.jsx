@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, Bike, Boxes, CircleAlert, CircleCheck, CircleOff, Eye, EyeOff, IndianRupee, LogOut, Orbit, Pencil, Plus, RotateCcw, Search, Settings2, SlidersHorizontal, Smartphone, Trash2, UserRound, X } from 'lucide-react';
 import { formatRupees, getPartStatus, normalizePart, seedParts } from './data.js';
-import { buildNotesWithDisplayMeta, createPart, createStockMovement, deletePart as deleteApiPart, getCategories, getCurrentUser, getHealth, getInventorySummary, getParts, login as loginApi, logout as logoutApi, mapApiPartToUiPart, updatePart } from './api.js';
+import { buildNotesWithDisplayMeta, createPart, createStockMovement, createSupplier, createVehicle, deletePart as deleteApiPart, deleteSupplier, deleteVehicle, getCategories, getCurrentUser, getHealth, getInventorySummary, getParts, getSuppliers, getVehicles, login as loginApi, logout as logoutApi, mapApiPartToUiPart, updatePart, updateSupplier, updateVehicle } from './api.js';
 
 const STORAGE_KEY = 'parts-desk.inventory.v1';
 const HIDE_BUY_PRICES_KEY = 'parts-desk.hide-buy-prices';
@@ -188,6 +188,933 @@ function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPri
   </section></div>;
 }
 
+const EMPTY_SUPPLIER_FORM = {
+  name: '',
+  contact_person: '',
+  phone: '',
+  email: '',
+  gstin: '',
+  address: '',
+  notes: '',
+  is_active: true,
+};
+
+const GSTIN_RE = /^[0-9A-Z]{15}$/;
+
+function formatApiErrorDetail(err, fallback) {
+  if (err?.detail && typeof err.detail === 'string') return err.detail;
+  if (err?.message) return err.message;
+  return fallback;
+}
+
+function SuppliersTab({ onAuthError }) {
+  const [suppliers, setSuppliers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState(null);
+  const [search, setSearch] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingSupplier, setEditingSupplier] = useState(null);
+  const [form, setForm] = useState(EMPTY_SUPPLIER_FORM);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
+
+  async function loadSuppliers(signal) {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await getSuppliers({ signal });
+      if (signal?.aborted) return;
+      setSuppliers(Array.isArray(data) ? data : []);
+    } catch (err) {
+      if (signal?.aborted) return;
+      if (onAuthError(err)) return;
+      setError(formatApiErrorDetail(err, 'Failed to load suppliers.'));
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadSuppliers(controller.signal);
+    return () => controller.abort();
+  }, []);
+
+  const filteredSuppliers = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return suppliers;
+    return suppliers.filter((supplier) => {
+      const haystack = [
+        supplier.name,
+        supplier.contact_person,
+        supplier.phone,
+        supplier.email,
+        supplier.gstin,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(term);
+    });
+  }, [suppliers, search]);
+
+  function openAdd() {
+    setEditingSupplier(null);
+    setForm(EMPTY_SUPPLIER_FORM);
+    setFormError('');
+    setNotice(null);
+    setFormOpen(true);
+  }
+
+  function openEdit(supplier) {
+    setEditingSupplier(supplier);
+    setForm({
+      name: supplier.name ?? '',
+      contact_person: supplier.contact_person ?? '',
+      phone: supplier.phone ?? '',
+      email: supplier.email ?? '',
+      gstin: supplier.gstin ?? '',
+      address: supplier.address ?? '',
+      notes: supplier.notes ?? '',
+      is_active: supplier.is_active ?? true,
+    });
+    setFormError('');
+    setNotice(null);
+    setFormOpen(true);
+  }
+
+  function closeForm() {
+    if (saving) return;
+    setFormOpen(false);
+    setEditingSupplier(null);
+    setForm(EMPTY_SUPPLIER_FORM);
+    setFormError('');
+  }
+
+  function updateField(event) {
+    const { name, type, value, checked } = event.target;
+    setForm((current) => ({
+      ...current,
+      [name]: type === 'checkbox' ? checked : value,
+    }));
+  }
+
+  async function submitForm(event) {
+    event.preventDefault();
+    if (saving) return;
+    setFormError('');
+
+    const trimmedName = form.name.trim();
+    if (!trimmedName) {
+      setFormError('Supplier name is required.');
+      return;
+    }
+
+    const normalizedGstin = form.gstin.trim().toUpperCase();
+    if (normalizedGstin && !GSTIN_RE.test(normalizedGstin)) {
+      setFormError('GSTIN must be exactly 15 uppercase letters or digits.');
+      return;
+    }
+
+    const payload = {
+      name: trimmedName,
+      contact_person: form.contact_person.trim() || null,
+      phone: form.phone.trim() || null,
+      email: form.email.trim() || null,
+      gstin: normalizedGstin || null,
+      address: form.address.trim() || null,
+      notes: form.notes.trim() || null,
+      is_active: Boolean(form.is_active),
+    };
+
+    setSaving(true);
+    try {
+      if (editingSupplier) {
+        await updateSupplier(editingSupplier.id, payload);
+        setNotice({ tone: 'success', text: `Updated supplier "${trimmedName}".` });
+      } else {
+        await createSupplier(payload);
+        setNotice({ tone: 'success', text: `Added supplier "${trimmedName}".` });
+      }
+      setFormOpen(false);
+      setEditingSupplier(null);
+      setForm(EMPTY_SUPPLIER_FORM);
+      await loadSuppliers();
+    } catch (err) {
+      if (onAuthError(err)) return;
+      setFormError(formatApiErrorDetail(err, 'Could not save supplier.'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(supplier) {
+    if (deletingId !== null || saving) return;
+    if (!window.confirm(`Delete supplier "${supplier.name}"?`)) return;
+    setDeletingId(supplier.id);
+    setNotice(null);
+    try {
+      await deleteSupplier(supplier.id);
+      setNotice({ tone: 'success', text: `Deleted supplier "${supplier.name}".` });
+      if (editingSupplier?.id === supplier.id) {
+        closeForm();
+      }
+      await loadSuppliers();
+    } catch (err) {
+      if (onAuthError(err)) return;
+      setNotice({
+        tone: 'error',
+        text: formatApiErrorDetail(err, `Could not delete supplier "${supplier.name}".`),
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <div className="manage-panel" role="tabpanel" aria-label="Suppliers">
+      {notice && (
+        <div className={`feedback-notice manage-feedback feedback-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
+          <span>{notice.text}</span>
+          <button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setNotice(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      <div className="manage-toolbar">
+        <label className="search-box manage-search">
+          <Search size={15} />
+          <input
+            aria-label="Search suppliers"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search name, contact, phone, email or GSTIN"
+          />
+        </label>
+        <button className="button button-primary" type="button" onClick={openAdd} disabled={saving}>
+          <Plus size={15} /> Add supplier
+        </button>
+      </div>
+
+      {formOpen && (
+        <form className="manage-form-card" onSubmit={submitForm} noValidate>
+          <div className="manage-form-head">
+            <h3>{editingSupplier ? `Edit supplier` : 'Add supplier'}</h3>
+            <button className="icon-button" type="button" disabled={saving} onClick={closeForm} aria-label="Close supplier form">
+              <X size={16} />
+            </button>
+          </div>
+          <div className="form-grid">
+            <label className="field span-2">
+              Name *
+              <input
+                autoFocus
+                name="name"
+                maxLength={100}
+                value={form.name}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="e.g. Sri Lakshmi Auto Distributors"
+                required
+              />
+            </label>
+            <label className="field">
+              Contact person
+              <input
+                name="contact_person"
+                maxLength={100}
+                value={form.contact_person}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="Optional"
+              />
+            </label>
+            <label className="field">
+              Phone
+              <input
+                name="phone"
+                maxLength={32}
+                value={form.phone}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="Optional"
+              />
+            </label>
+            <label className="field">
+              Email
+              <input
+                type="email"
+                name="email"
+                maxLength={254}
+                value={form.email}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="Optional"
+              />
+            </label>
+            <label className="field">
+              GSTIN (15 characters)
+              <input
+                name="gstin"
+                maxLength={15}
+                value={form.gstin}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="e.g. 36ABCDE1234F1Z5"
+              />
+            </label>
+            <label className="field span-2">
+              Address
+              <input
+                name="address"
+                maxLength={500}
+                value={form.address}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="Optional"
+              />
+            </label>
+            <label className="field span-2">
+              Notes
+              <input
+                name="notes"
+                maxLength={500}
+                value={form.notes}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="Optional"
+              />
+            </label>
+            <label className="checkbox-field span-2">
+              <input
+                type="checkbox"
+                name="is_active"
+                checked={form.is_active}
+                onChange={updateField}
+                disabled={saving}
+              />
+              <span>Active supplier</span>
+            </label>
+          </div>
+          {formError && <p className="form-error" role="alert">{formError}</p>}
+          <div className="modal-actions manage-form-actions">
+            <button className="button button-quiet" type="button" disabled={saving} onClick={closeForm}>
+              Cancel
+            </button>
+            <button className="button button-primary" type="submit" disabled={saving}>
+              {saving ? 'Saving…' : editingSupplier ? 'Save supplier' : 'Create supplier'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {loading ? (
+        <div className="manage-state">
+          <strong>Loading suppliers…</strong>
+          <span>Fetching records from database.</span>
+        </div>
+      ) : error ? (
+        <div className="manage-state manage-state-error" role="alert">
+          <strong>Could not load suppliers</strong>
+          <span>{error}</span>
+          <button className="button button-outline" type="button" onClick={() => loadSuppliers()}>
+            Retry
+          </button>
+        </div>
+      ) : suppliers.length === 0 ? (
+        <div className="manage-state">
+          <strong>No suppliers yet.</strong>
+          <span>Use Add supplier to create your first supplier record.</span>
+        </div>
+      ) : filteredSuppliers.length === 0 ? (
+        <div className="manage-state">
+          <strong>No matching suppliers</strong>
+          <span>Try a different search term.</span>
+        </div>
+      ) : (
+        <div className="manage-list">
+          {filteredSuppliers.map((supplier) => {
+            const details = [
+              supplier.contact_person && `Contact: ${supplier.contact_person}`,
+              supplier.phone && `Phone: ${supplier.phone}`,
+              supplier.email && `Email: ${supplier.email}`,
+              supplier.gstin && `GSTIN: ${supplier.gstin}`,
+              supplier.address && `Address: ${supplier.address}`,
+              supplier.notes && `Notes: ${supplier.notes}`,
+            ].filter(Boolean);
+            const busy = deletingId === supplier.id || saving;
+            return (
+              <article className="manage-card" key={supplier.id}>
+                <div className="manage-card-main">
+                  <div className="manage-card-head">
+                    <strong>{supplier.name}</strong>
+                    <span className={`status-pill ${supplier.is_active ? 'status-available' : 'status-inactive'}`}>
+                      {supplier.is_active ? 'Active' : 'Inactive'}
+                    </span>
+                  </div>
+                  {details.length > 0 && (
+                    <div className="manage-card-meta">
+                      {details.map((line) => (
+                        <span key={line}>{line}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="manage-card-actions">
+                  <button
+                    className="icon-button row-icon"
+                    type="button"
+                    title="Edit supplier"
+                    aria-label={`Edit ${supplier.name}`}
+                    disabled={busy}
+                    onClick={() => openEdit(supplier)}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    className="icon-button row-icon delete-icon"
+                    type="button"
+                    title={deletingId === supplier.id ? 'Deleting…' : 'Delete supplier'}
+                    aria-label={`Delete ${supplier.name}`}
+                    disabled={busy}
+                    onClick={() => handleDelete(supplier)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const VEHICLE_TYPE_OPTIONS = [
+  { value: 'bike', label: 'Bike' },
+  { value: 'scooter', label: 'Scooter' },
+  { value: 'moped', label: 'Moped' },
+  { value: 'three_wheeler', label: 'Three-Wheeler' },
+  { value: 'other', label: 'Other' },
+];
+
+const VEHICLE_TYPE_LABELS = Object.fromEntries(VEHICLE_TYPE_OPTIONS.map((opt) => [opt.value, opt.label]));
+
+const FUEL_TYPE_OPTIONS = [
+  { value: 'petrol', label: 'Petrol' },
+  { value: 'diesel', label: 'Diesel' },
+  { value: 'cng', label: 'CNG' },
+  { value: 'electric', label: 'Electric' },
+  { value: 'other', label: 'Other' },
+];
+
+const FUEL_TYPE_LABELS = Object.fromEntries(FUEL_TYPE_OPTIONS.map((opt) => [opt.value, opt.label]));
+
+const EMPTY_VEHICLE_FORM = {
+  make: '',
+  model: '',
+  variant: '',
+  vehicle_type: 'bike',
+  fuel_type: '',
+  year_from: '',
+  year_to: '',
+  notes: '',
+};
+
+const VEHICLE_YEAR_MIN = 1886;
+const VEHICLE_YEAR_MAX = 2200;
+
+function formatVehicleTitle(vehicle) {
+  return [vehicle.make, vehicle.model, vehicle.variant].filter(Boolean).join(' ');
+}
+
+function formatVehicleYears(vehicle) {
+  if (vehicle.year_from != null && vehicle.year_to != null) {
+    return vehicle.year_from === vehicle.year_to ? String(vehicle.year_from) : `${vehicle.year_from}–${vehicle.year_to}`;
+  }
+  if (vehicle.year_from != null) return `${vehicle.year_from}–`;
+  if (vehicle.year_to != null) return `–${vehicle.year_to}`;
+  return '';
+}
+
+function parseOptionalYear(raw) {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed) return { value: null, valid: true };
+  if (!/^\d{4}$/.test(trimmed)) return { value: null, valid: false };
+  const num = Number(trimmed);
+  if (!Number.isInteger(num) || num < VEHICLE_YEAR_MIN || num > VEHICLE_YEAR_MAX) {
+    return { value: null, valid: false };
+  }
+  return { value: num, valid: true };
+}
+
+function VehiclesTab({ onAuthError }) {
+  const [vehicles, setVehicles] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState(null);
+  const [search, setSearch] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingVehicle, setEditingVehicle] = useState(null);
+  const [form, setForm] = useState(EMPTY_VEHICLE_FORM);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
+
+  async function loadVehicles(signal) {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await getVehicles({ signal });
+      if (signal?.aborted) return;
+      setVehicles(Array.isArray(data) ? data : []);
+    } catch (err) {
+      if (signal?.aborted) return;
+      if (onAuthError(err)) return;
+      setError(formatApiErrorDetail(err, 'Failed to load vehicles.'));
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadVehicles(controller.signal);
+    return () => controller.abort();
+  }, []);
+
+  const filteredVehicles = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return vehicles;
+    return vehicles.filter((vehicle) => {
+      const haystack = [
+        vehicle.make,
+        vehicle.model,
+        vehicle.variant,
+        vehicle.vehicle_type,
+        VEHICLE_TYPE_LABELS[vehicle.vehicle_type],
+        vehicle.fuel_type,
+        FUEL_TYPE_LABELS[vehicle.fuel_type],
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(term);
+    });
+  }, [vehicles, search]);
+
+  function openAdd() {
+    setEditingVehicle(null);
+    setForm(EMPTY_VEHICLE_FORM);
+    setFormError('');
+    setNotice(null);
+    setFormOpen(true);
+  }
+
+  function openEdit(vehicle) {
+    setEditingVehicle(vehicle);
+    setForm({
+      make: vehicle.make ?? '',
+      model: vehicle.model ?? '',
+      variant: vehicle.variant ?? '',
+      vehicle_type: vehicle.vehicle_type ?? 'bike',
+      fuel_type: vehicle.fuel_type ?? '',
+      year_from: vehicle.year_from != null ? String(vehicle.year_from) : '',
+      year_to: vehicle.year_to != null ? String(vehicle.year_to) : '',
+      notes: vehicle.notes ?? '',
+    });
+    setFormError('');
+    setNotice(null);
+    setFormOpen(true);
+  }
+
+  function closeForm() {
+    if (saving) return;
+    setFormOpen(false);
+    setEditingVehicle(null);
+    setForm(EMPTY_VEHICLE_FORM);
+    setFormError('');
+  }
+
+  function updateField(event) {
+    const { name, value } = event.target;
+    setForm((current) => ({ ...current, [name]: value }));
+  }
+
+  async function submitForm(event) {
+    event.preventDefault();
+    if (saving) return;
+    setFormError('');
+
+    const trimmedMake = form.make.trim();
+    const trimmedModel = form.model.trim();
+    if (!trimmedMake || !trimmedModel) {
+      setFormError('Make and model are required.');
+      return;
+    }
+
+    const vehicleType = String(form.vehicle_type ?? '').trim().toLowerCase();
+    if (!VEHICLE_TYPE_LABELS[vehicleType]) {
+      setFormError('Select a valid vehicle type.');
+      return;
+    }
+
+    const fuelType = String(form.fuel_type ?? '').trim().toLowerCase();
+    if (fuelType && !FUEL_TYPE_LABELS[fuelType]) {
+      setFormError('Select a valid fuel type.');
+      return;
+    }
+
+    const parsedFrom = parseOptionalYear(form.year_from);
+    if (!parsedFrom.valid) {
+      setFormError(`Year from must be a whole year between ${VEHICLE_YEAR_MIN} and ${VEHICLE_YEAR_MAX}.`);
+      return;
+    }
+
+    const parsedTo = parseOptionalYear(form.year_to);
+    if (!parsedTo.valid) {
+      setFormError(`Year to must be a whole year between ${VEHICLE_YEAR_MIN} and ${VEHICLE_YEAR_MAX}.`);
+      return;
+    }
+
+    if (parsedFrom.value !== null && parsedTo.value !== null && parsedFrom.value > parsedTo.value) {
+      setFormError('Year from must not be greater than year to.');
+      return;
+    }
+
+    const payload = {
+      make: trimmedMake,
+      model: trimmedModel,
+      variant: form.variant.trim() || null,
+      vehicle_type: vehicleType,
+      fuel_type: fuelType || null,
+      year_from: parsedFrom.value,
+      year_to: parsedTo.value,
+      notes: form.notes.trim() || null,
+    };
+
+    const label = [trimmedMake, trimmedModel, payload.variant].filter(Boolean).join(' ');
+    setSaving(true);
+    try {
+      if (editingVehicle) {
+        await updateVehicle(editingVehicle.id, payload);
+        setNotice({ tone: 'success', text: `Updated vehicle "${label}".` });
+      } else {
+        await createVehicle(payload);
+        setNotice({ tone: 'success', text: `Added vehicle "${label}".` });
+      }
+      setFormOpen(false);
+      setEditingVehicle(null);
+      setForm(EMPTY_VEHICLE_FORM);
+      await loadVehicles();
+    } catch (err) {
+      if (onAuthError(err)) return;
+      setFormError(formatApiErrorDetail(err, 'Could not save vehicle.'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(vehicle) {
+    if (deletingId !== null || saving) return;
+    const label = formatVehicleTitle(vehicle);
+    if (!window.confirm(`Delete vehicle "${label}"?`)) return;
+    setDeletingId(vehicle.id);
+    setNotice(null);
+    try {
+      await deleteVehicle(vehicle.id);
+      setNotice({ tone: 'success', text: `Deleted vehicle "${label}".` });
+      if (editingVehicle?.id === vehicle.id) {
+        closeForm();
+      }
+      await loadVehicles();
+    } catch (err) {
+      if (onAuthError(err)) return;
+      setNotice({
+        tone: 'error',
+        text: formatApiErrorDetail(err, `Could not delete vehicle "${label}".`),
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <div className="manage-panel" role="tabpanel" aria-label="Vehicles">
+      {notice && (
+        <div className={`feedback-notice manage-feedback feedback-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
+          <span>{notice.text}</span>
+          <button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setNotice(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      <div className="manage-toolbar">
+        <label className="search-box manage-search">
+          <Search size={15} />
+          <input
+            aria-label="Search vehicles"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search make, model, variant, type or fuel"
+          />
+        </label>
+        <button className="button button-primary" type="button" onClick={openAdd} disabled={saving}>
+          <Plus size={15} /> Add vehicle
+        </button>
+      </div>
+
+      {formOpen && (
+        <form className="manage-form-card" onSubmit={submitForm} noValidate>
+          <div className="manage-form-head">
+            <h3>{editingVehicle ? 'Edit vehicle' : 'Add vehicle'}</h3>
+            <button className="icon-button" type="button" disabled={saving} onClick={closeForm} aria-label="Close vehicle form">
+              <X size={16} />
+            </button>
+          </div>
+          <div className="form-grid">
+            <label className="field">
+              Make *
+              <input
+                autoFocus
+                name="make"
+                maxLength={100}
+                value={form.make}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="e.g. Honda"
+                required
+              />
+            </label>
+            <label className="field">
+              Model *
+              <input
+                name="model"
+                maxLength={100}
+                value={form.model}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="e.g. Activa"
+                required
+              />
+            </label>
+            <label className="field">
+              Variant
+              <input
+                name="variant"
+                maxLength={50}
+                value={form.variant}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="e.g. 6G"
+              />
+            </label>
+            <label className="field">
+              Vehicle type *
+              <select name="vehicle_type" value={form.vehicle_type} onChange={updateField} disabled={saving} required>
+                {VEHICLE_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Fuel type
+              <select name="fuel_type" value={form.fuel_type} onChange={updateField} disabled={saving}>
+                <option value="">Not specified</option>
+                {FUEL_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </label>
+            <div className="field-pair">
+              <label className="field">
+                Year from
+                <input
+                  type="number"
+                  min={VEHICLE_YEAR_MIN}
+                  max={VEHICLE_YEAR_MAX}
+                  step="1"
+                  name="year_from"
+                  value={form.year_from}
+                  onChange={updateField}
+                  disabled={saving}
+                  placeholder="e.g. 2018"
+                />
+              </label>
+              <label className="field">
+                Year to
+                <input
+                  type="number"
+                  min={VEHICLE_YEAR_MIN}
+                  max={VEHICLE_YEAR_MAX}
+                  step="1"
+                  name="year_to"
+                  value={form.year_to}
+                  onChange={updateField}
+                  disabled={saving}
+                  placeholder="e.g. 2024"
+                />
+              </label>
+            </div>
+            <label className="field span-2">
+              Notes
+              <input
+                name="notes"
+                maxLength={500}
+                value={form.notes}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="Optional"
+              />
+            </label>
+          </div>
+          {formError && <p className="form-error" role="alert">{formError}</p>}
+          <div className="modal-actions manage-form-actions">
+            <button className="button button-quiet" type="button" disabled={saving} onClick={closeForm}>
+              Cancel
+            </button>
+            <button className="button button-primary" type="submit" disabled={saving}>
+              {saving ? 'Saving…' : editingVehicle ? 'Save vehicle' : 'Create vehicle'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {loading ? (
+        <div className="manage-state">
+          <strong>Loading vehicles…</strong>
+          <span>Fetching records from database.</span>
+        </div>
+      ) : error ? (
+        <div className="manage-state manage-state-error" role="alert">
+          <strong>Could not load vehicles</strong>
+          <span>{error}</span>
+          <button className="button button-outline" type="button" onClick={() => loadVehicles()}>
+            Retry
+          </button>
+        </div>
+      ) : vehicles.length === 0 ? (
+        <div className="manage-state">
+          <strong>No vehicles yet.</strong>
+          <span>Use Add vehicle to create your first vehicle record.</span>
+        </div>
+      ) : filteredVehicles.length === 0 ? (
+        <div className="manage-state">
+          <strong>No matching vehicles</strong>
+          <span>Try a different search term.</span>
+        </div>
+      ) : (
+        <div className="manage-list">
+          {filteredVehicles.map((vehicle) => {
+            const label = formatVehicleTitle(vehicle);
+            const years = formatVehicleYears(vehicle);
+            const details = [
+              vehicle.variant && `Variant: ${vehicle.variant}`,
+              vehicle.fuel_type && `Fuel: ${FUEL_TYPE_LABELS[vehicle.fuel_type] ?? vehicle.fuel_type}`,
+              years && `Years: ${years}`,
+              vehicle.notes && `Notes: ${vehicle.notes}`,
+            ].filter(Boolean);
+            const busy = deletingId === vehicle.id || saving;
+            return (
+              <article className="manage-card" key={vehicle.id}>
+                <div className="manage-card-main">
+                  <div className="manage-card-head">
+                    <strong>{vehicle.make} {vehicle.model}</strong>
+                    <span className="status-pill status-available">
+                      {VEHICLE_TYPE_LABELS[vehicle.vehicle_type] ?? vehicle.vehicle_type}
+                    </span>
+                  </div>
+                  {details.length > 0 && (
+                    <div className="manage-card-meta">
+                      {details.map((line) => (
+                        <span key={line}>{line}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="manage-card-actions">
+                  <button
+                    className="icon-button row-icon"
+                    type="button"
+                    title="Edit vehicle"
+                    aria-label={`Edit ${label}`}
+                    disabled={busy}
+                    onClick={() => openEdit(vehicle)}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    className="icon-button row-icon delete-icon"
+                    type="button"
+                    title={deletingId === vehicle.id ? 'Deleting…' : 'Delete vehicle'}
+                    aria-label={`Delete ${label}`}
+                    disabled={busy}
+                    onClick={() => handleDelete(vehicle)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ManageModal({ onClose, onAuthError }) {
+  const [activeTab, setActiveTab] = useState('suppliers');
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="part-modal manage-modal" role="dialog" aria-modal="true" aria-labelledby="manage-title">
+        <div className="modal-heading">
+          <div>
+            <span className="eyebrow">MASTER DATA</span>
+            <h2 id="manage-title">Manage master data</h2>
+          </div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="Close manage modal">
+            <X size={19} />
+          </button>
+        </div>
+        <div className="manage-tabs" role="tablist" aria-label="Master data sections">
+          <button
+            className={`manage-tab${activeTab === 'suppliers' ? ' active' : ''}`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'suppliers'}
+            onClick={() => setActiveTab('suppliers')}
+          >
+            Suppliers
+          </button>
+          <button
+            className={`manage-tab${activeTab === 'vehicles' ? ' active' : ''}`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'vehicles'}
+            onClick={() => setActiveTab('vehicles')}
+          >
+            Vehicles
+          </button>
+        </div>
+        {activeTab === 'suppliers'
+          ? <SuppliersTab onAuthError={onAuthError} />
+          : <VehiclesTab onAuthError={onAuthError} />}
+        <div className="modal-actions">
+          <button className="button button-outline" type="button" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function Filter({ label, value, options, onChange }) {
   return <label className="select-filter"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}>{options.map((option) => <option key={option}>{option}</option>)}</select></label>;
 }
@@ -233,6 +1160,7 @@ export default function App() {
   const [adjustingId, setAdjustingId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [showManageModal, setShowManageModal] = useState(false);
 
   function resetToLogin(message = '') {
     setCurrentUser(null);
@@ -240,6 +1168,7 @@ export default function App() {
     setApiCategories([]);
     setApiSummary(null);
     setShowForm(false);
+    setShowManageModal(false);
     setEditing(null);
     setNotice(null);
     setLoginMessage(message);
@@ -470,6 +1399,7 @@ export default function App() {
   function updateFilter(key, value) { setFilters((current) => ({ ...current, [key]: value })); }
   function toggleSort(key) { setSort((current) => ({ key, direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc' })); }
   function closeForm() { setShowForm(false); setEditing(null); }
+  function closeManageModal() { setShowManageModal(false); }
   const hasFilters = query !== '' || Object.values(filters).some((value) => !value.startsWith('All '));
   const activeFilterCount = Object.values(filters).filter((value) => !value.startsWith('All ')).length;
 
@@ -478,13 +1408,13 @@ export default function App() {
     return <LoginScreen onLogin={handleLogin} noticeMessage={loginMessage} />;
   }
   return <main className="app-shell">
-    <header className="topbar"><a className="brand-mark" href="#top" aria-label="Galaxy AutoParts home"><Orbit size={21} /></a><div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div><div className="topbar-right"><div className="status-indicators"><span className={`api-indicator api-${apiStatus}`} role="status" aria-live="polite" title={`Backend API: ${apiStatus}`}><span /> API {apiStatus}</span><span className={`saved-indicator mode-${dataMode}`}><span /> {modeLabel}</span>{isApiMode && currentUser && <span className="user-pill" title={`Signed in as ${currentUser.username} (${currentUser.role})`}><UserRound size={13} /> {currentUser.username} <small>{currentUser.role}</small></span>}</div><div className="header-actions">{isApiMode && <button className="button button-outline" type="button" title="Logout" aria-label="Logout" onClick={handleLogout}><LogOut size={15} /><span className="action-label">Logout</span></button>}<button className="button button-outline" title="Install app" aria-label="Install app" onClick={installApp}><Smartphone size={15} /><span className="action-label">Install</span></button><details className="settings-menu"><summary title="Settings" aria-label="Settings"><Settings2 size={16} /></summary>{isOwnerRole && <label className="settings-option"><input type="checkbox" checked={hideBuyPrices} onChange={(event) => setHideBuyPrices(event.target.checked)} /><Eye size={14} /> Hide buy prices</label>}<button type="button" disabled={isReadOnly} title={isReadOnly ? 'Reset is disabled in database mode' : undefined} onClick={(event) => { event.currentTarget.closest('details').open = false; resetDemoData(); }}><RotateCcw size={14} /> Reset demo data</button></details><button className="button button-primary add-button" disabled={isLoading} title={isLoading ? 'Checking database…' : undefined} onClick={() => setShowForm(true)}><Plus size={17} /><span className="action-label">Add part</span></button></div></div></header>
+    <header className="topbar"><a className="brand-mark" href="#top" aria-label="Galaxy AutoParts home"><Orbit size={21} /></a><div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div><div className="topbar-right"><div className="status-indicators"><span className={`api-indicator api-${apiStatus}`} role="status" aria-live="polite" title={`Backend API: ${apiStatus}`}><span /> API {apiStatus}</span><span className={`saved-indicator mode-${dataMode}`}><span /> {modeLabel}</span>{isApiMode && currentUser && <span className="user-pill" title={`Signed in as ${currentUser.username} (${currentUser.role})`}><UserRound size={13} /> {currentUser.username} <small>{currentUser.role}</small></span>}</div><div className="header-actions">{isApiMode && currentUser?.role === 'owner' && <button className="button button-outline" type="button" title="Manage master data" aria-label="Manage master data" onClick={() => setShowManageModal(true)}><Orbit size={15} /><span className="action-label">Manage</span></button>}{isApiMode && <button className="button button-outline" type="button" title="Logout" aria-label="Logout" onClick={handleLogout}><LogOut size={15} /><span className="action-label">Logout</span></button>}<button className="button button-outline" title="Install app" aria-label="Install app" onClick={installApp}><Smartphone size={15} /><span className="action-label">Install</span></button><details className="settings-menu"><summary title="Settings" aria-label="Settings"><Settings2 size={16} /></summary>{isOwnerRole && <label className="settings-option"><input type="checkbox" checked={hideBuyPrices} onChange={(event) => setHideBuyPrices(event.target.checked)} /><Eye size={14} /> Hide buy prices</label>}<button type="button" disabled={isReadOnly} title={isReadOnly ? 'Reset is disabled in database mode' : undefined} onClick={(event) => { event.currentTarget.closest('details').open = false; resetDemoData(); }}><RotateCcw size={14} /> Reset demo data</button></details><button className="button button-primary add-button" disabled={isLoading} title={isLoading ? 'Checking database…' : undefined} onClick={() => setShowForm(true)}><Plus size={17} /><span className="action-label">Add part</span></button></div></div></header>
     <section className="page-heading" id="top"><div className="heading-copy"><span className="eyebrow"><Bike size={14} /> GALAXY AUTOPARTS SHOP</span><h1>Inventory</h1><p>Know what’s on the shelf, what needs a reorder, and where every part lives.</p></div>{isOwnerRole ? <div className="heading-meta"><span>EST. REORDER COST</span><strong>{isLoading ? '—' : `₹${formatRupees(estimatedReorderCost)}`} <small>to restock</small></strong></div> : <div className="heading-meta"><span>ACCESS LEVEL</span><strong>Staff <small>sell prices only</small></strong></div>}</section>
     <section className="summary-grid" aria-label="Inventory summary">
       <SummaryCard title="Total parts" value={isLoading ? '—' : summary.total} note="Across all categories" tone="tone-neutral" icon={Boxes} /><SummaryCard title="Available" value={isLoading ? '—' : summary.Available} note="Above minimum stock" tone="tone-green" icon={CircleCheck} /><SummaryCard title="Low stock" value={isLoading ? '—' : summary['Low Stock']} note="Reorder recommended" tone="tone-amber" icon={CircleAlert} /><SummaryCard title="Out of stock" value={isLoading ? '—' : summary['Out of Stock']} note="Needs replenishment" tone="tone-red" icon={CircleOff} />
     </section>
     <section className="inventory-section" aria-labelledby="parts-heading">
-      {isApiMode && <div className="mode-notice" role="status">Database mode: Add, edit, delete and stock (+/-) save to PostgreSQL. Reset demo data is local-only.</div>}
+      {isApiMode && <div className="mode-notice" role="status">{isOwnerRole ? 'Database mode: Add, edit, delete and stock (+/-) save to PostgreSQL. Reset demo data is local-only.' : 'Database mode: Add, edit and stock (+/-) save to PostgreSQL. Reset demo data is local-only.'}</div>}
       {notice && <div className={`feedback-notice feedback-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}><span>{notice.text}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setNotice(null)}><X size={14} /></button></div>}
       <div className="section-heading"><div><span className="eyebrow">PARTS CATALOG</span><h2 id="parts-heading">All parts {hasFilters && !isLoading && <span>{visible.length}</span>}</h2></div><div className="section-tools"><span className="updated-label"><IndianRupee size={13} /> Prices in INR</span><button className="button button-outline desktop-clear" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }} disabled={!hasFilters}><SlidersHorizontal size={15} /> Clear filters</button></div></div>
       <div className="filter-bar"><label className="search-box"><Search size={17} /><input aria-label="Search parts" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, part no. or vehicle" /><kbd>⌘ K</kbd></label><button className="mobile-filter-toggle" aria-expanded={filtersOpen} aria-controls="inventory-filters" onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal size={16} /> Filters{activeFilterCount > 0 && <span>{activeFilterCount}</span>}</button><div className={`filter-selects${filtersOpen ? ' filters-open' : ''}`} id="inventory-filters">
@@ -505,6 +1435,7 @@ export default function App() {
     </section>
     <footer className="app-footer"><span>GALAXY AUTOPARTS <span className="footer-dot">·</span> SAMPLE CATALOG</span><span>Reference prices only. Confirm supplier rates before purchase.</span></footer>
     {showForm && <PartForm initialPart={editing} existingParts={parts} isApiMode={isApiMode} canEditBuyPrice={isOwnerRole} apiCategories={apiCategories} isSaving={isSaving} onClose={closeForm} onSave={savePart} />}
+    {showManageModal && isApiMode && currentUser?.role === 'owner' && <ManageModal onClose={closeManageModal} onAuthError={handleApiError} />}
     {showInstallHelp && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowInstallHelp(false)}><section className="part-modal install-modal" role="dialog" aria-modal="true" aria-labelledby="install-title"><div className="modal-heading"><div><span className="eyebrow">GALAXY AUTOPARTS</span><h2 id="install-title">Install on your device</h2></div><button className="icon-button" onClick={() => setShowInstallHelp(false)} aria-label="Close install help"><X size={19} /></button></div><p><strong>iPhone or iPad:</strong> open this page in Safari, tap Share, then choose Add to Home Screen.</p><p><strong>Android:</strong> open this page in Chrome and choose Install app from the browser menu.</p><p><strong>Computer:</strong> use the install icon in your browser’s address bar when available.</p><div className="modal-actions"><button className="button button-primary" onClick={() => setShowInstallHelp(false)}>Done</button></div></section></div>}
   </main>;
 }

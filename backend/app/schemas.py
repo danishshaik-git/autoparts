@@ -97,6 +97,7 @@ class SupplierRead(BaseModel):
     email: Optional[str] = None
     gstin: Optional[str] = None
     address: Optional[str] = None
+    notes: Optional[str] = None
     is_active: bool
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
