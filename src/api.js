@@ -250,3 +250,25 @@ export function deletePart(partId, options) {
     method: 'DELETE',
   });
 }
+
+export function createStockMovement(partId, payload, options) {
+  if (partId === undefined || partId === null || partId === '') {
+    throw new TypeError('createStockMovement requires a valid partId');
+  }
+  return requestJson(`/api/parts/${encodeURIComponent(partId)}/stock-movements`, {
+    ...options,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function getStockMovements(partId, params = {}, options = {}) {
+  if (partId === undefined || partId === null || partId === '') {
+    throw new TypeError('getStockMovements requires a valid partId');
+  }
+  const { limit, offset } = params;
+  return requestJson(`/api/parts/${encodeURIComponent(partId)}/stock-movements`, {
+    ...options,
+    params: { limit, offset },
+  });
+}

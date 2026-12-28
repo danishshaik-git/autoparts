@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, Bike, Boxes, CircleAlert, CircleCheck, CircleOff, Eye, IndianRupee, Orbit, Pencil, Plus, RotateCcw, Search, Settings2, SlidersHorizontal, Smartphone, Trash2, X } from 'lucide-react';
 import { formatRupees, getPartStatus, normalizePart, seedParts } from './data.js';
-import { buildNotesWithDisplayMeta, createPart, deletePart as deleteApiPart, getCategories, getHealth, getInventorySummary, getParts, mapApiPartToUiPart, updatePart } from './api.js';
+import { buildNotesWithDisplayMeta, createPart, createStockMovement, deletePart as deleteApiPart, getCategories, getHealth, getInventorySummary, getParts, mapApiPartToUiPart, updatePart } from './api.js';
 
 const STORAGE_KEY = 'parts-desk.inventory.v1';
 const HIDE_BUY_PRICES_KEY = 'parts-desk.hide-buy-prices';
@@ -19,7 +19,7 @@ function SummaryCard({ title, value, note, tone, icon: Icon }) {
 }
 
 function PartActions({ part, onQuantityChange, onEdit, onDelete, stockDisabled = false, editDisabled = false, deleteDisabled = false }) {
-  return <div className="row-actions"><button className="quantity-action" title={stockDisabled ? 'Stock adjustment (+/-) will be enabled in next step' : 'Decrease quantity'} aria-label={`Decrease ${part.name} quantity`} disabled={stockDisabled || part.quantity === 0} onClick={() => onQuantityChange(part, -1)}>−</button><button className="quantity-action" title={stockDisabled ? 'Stock adjustment (+/-) will be enabled in next step' : 'Increase quantity'} aria-label={`Increase ${part.name} quantity`} disabled={stockDisabled} onClick={() => onQuantityChange(part, 1)}>+</button><button className="icon-button row-icon" title={editDisabled ? 'Loading…' : 'Edit part'} aria-label={`Edit ${part.name}`} disabled={editDisabled} onClick={() => onEdit(part)}><Pencil size={14} /></button><button className="icon-button row-icon delete-icon" title={deleteDisabled ? 'Please wait…' : 'Delete part'} aria-label={`Delete ${part.name}`} disabled={deleteDisabled} onClick={() => onDelete(part)}><Trash2 size={14} /></button></div>;
+  return <div className="row-actions"><button className="quantity-action" title={stockDisabled ? 'Updating stock…' : 'Decrease quantity'} aria-label={`Decrease ${part.name} quantity`} disabled={stockDisabled || part.quantity === 0} onClick={() => onQuantityChange(part, -1)}>−</button><button className="quantity-action" title={stockDisabled ? 'Updating stock…' : 'Increase quantity'} aria-label={`Increase ${part.name} quantity`} disabled={stockDisabled} onClick={() => onQuantityChange(part, 1)}>+</button><button className="icon-button row-icon" title={editDisabled ? 'Loading…' : 'Edit part'} aria-label={`Edit ${part.name}`} disabled={editDisabled} onClick={() => onEdit(part)}><Pencil size={14} /></button><button className="icon-button row-icon delete-icon" title={deleteDisabled ? 'Please wait…' : 'Delete part'} aria-label={`Delete ${part.name}`} disabled={deleteDisabled} onClick={() => onDelete(part)}><Trash2 size={14} /></button></div>;
 }
 
 function PartForm({ initialPart, existingParts, isApiMode = false, apiCategories = [], isSaving = false, onClose, onSave }) {
@@ -136,6 +136,7 @@ export default function App() {
   const [hideBuyPrices, setHideBuyPrices] = useState(() => localStorage.getItem(HIDE_BUY_PRICES_KEY) === 'true');
   const [apiStatus, setApiStatus] = useState('checking');
   const [isSaving, setIsSaving] = useState(false);
+  const [adjustingId, setAdjustingId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [notice, setNotice] = useState(null);
 
@@ -243,8 +244,36 @@ export default function App() {
     else setLocalParts((current) => [{ ...partOrPayload, id: crypto.randomUUID() }, ...current]);
     setShowForm(false); setEditing(null);
   }
-  function changeQuantity(part, amount) {
-    if (isReadOnly) return;
+  async function changeQuantity(part, amount) {
+    if (isLoading || adjustingId !== null) return;
+    if (isApiMode) {
+      if (amount < 0 && part.quantity <= 0) {
+        setNotice({ tone: 'error', text: `Insufficient stock: ${part.number} is already at 0.` });
+        return;
+      }
+      setAdjustingId(part.id);
+      const payload = amount > 0
+        ? { quantity_change: amount, movement_type: 'stock_in', reason: 'Manual stock increase' }
+        : { quantity_change: amount, movement_type: 'sale', reason: 'Manual stock decrease' };
+      try {
+        const result = await createStockMovement(part.id, payload);
+        await refreshApiData();
+        setNotice({
+          tone: 'success',
+          text: `Updated ${part.number} stock: ${result.previous_quantity} → ${result.new_quantity}.`,
+        });
+      } catch (err) {
+        setNotice({ tone: 'error', text: err?.message || `Could not adjust stock for ${part.number}.` });
+        try {
+          await refreshApiData();
+        } catch {
+          // Keep existing API list if refresh fails
+        }
+      } finally {
+        setAdjustingId(null);
+      }
+      return;
+    }
     setLocalParts((current) => current.map((item) => item.number === part.number ? normalizePart({ ...item, quantity: Math.max(0, item.quantity + amount) }) : item));
   }
   async function deletePart(part) {
@@ -294,7 +323,7 @@ export default function App() {
       <SummaryCard title="Total parts" value={isLoading ? '—' : summary.total} note="Across all categories" tone="tone-neutral" icon={Boxes} /><SummaryCard title="Available" value={isLoading ? '—' : summary.Available} note="Above minimum stock" tone="tone-green" icon={CircleCheck} /><SummaryCard title="Low stock" value={isLoading ? '—' : summary['Low Stock']} note="Reorder recommended" tone="tone-amber" icon={CircleAlert} /><SummaryCard title="Out of stock" value={isLoading ? '—' : summary['Out of Stock']} note="Needs replenishment" tone="tone-red" icon={CircleOff} />
     </section>
     <section className="inventory-section" aria-labelledby="parts-heading">
-      {isApiMode && <div className="mode-notice" role="status">Database mode: Add, edit and delete save to PostgreSQL. Stock adjustment (+/-) and reset are coming next.</div>}
+      {isApiMode && <div className="mode-notice" role="status">Database mode: Add, edit, delete and stock (+/-) save to PostgreSQL. Reset demo data is local-only.</div>}
       {notice && <div className={`feedback-notice feedback-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}><span>{notice.text}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setNotice(null)}><X size={14} /></button></div>}
       <div className="section-heading"><div><span className="eyebrow">PARTS CATALOG</span><h2 id="parts-heading">All parts {hasFilters && !isLoading && <span>{visible.length}</span>}</h2></div><div className="section-tools"><span className="updated-label"><IndianRupee size={13} /> Prices in INR</span><button className="button button-outline desktop-clear" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }} disabled={!hasFilters}><SlidersHorizontal size={15} /> Clear filters</button></div></div>
       <div className="filter-bar"><label className="search-box"><Search size={17} /><input aria-label="Search parts" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, part no. or vehicle" /><kbd>⌘ K</kbd></label><button className="mobile-filter-toggle" aria-expanded={filtersOpen} aria-controls="inventory-filters" onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal size={16} /> Filters{activeFilterCount > 0 && <span>{activeFilterCount}</span>}</button><div className={`filter-selects${filtersOpen ? ' filters-open' : ''}`} id="inventory-filters">
@@ -302,14 +331,14 @@ export default function App() {
       </div>{hasFilters && <button className="mobile-clear" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }}>Clear filters</button>}</div>
       <div className="table-wrap"><table><thead><tr><th><button onClick={() => toggleSort('name')}>PART <ArrowUpDown size={12} /></button></th><th><button onClick={() => toggleSort('number')}>PART NUMBER <ArrowUpDown size={12} /></button></th><th>COMPATIBLE VEHICLE</th><th>CATEGORY</th><th>UNIT</th><th className="align-right"><button onClick={() => toggleSort('quantity')}>QTY / MIN <ArrowUpDown size={12} /></button></th><th>RACK</th><th className="align-right">PRICES</th><th>STATUS</th><th aria-label="Actions" /></tr></thead><tbody>
         {visible.map((part) => { const status = getPartStatus(part); return <tr key={part.number}>
-          <td><div className="part-name">{part.name}</div><div className="part-subline">{part.brand} <span>·</span> {part.type}</div></td><td><code>{part.number}</code></td><td className="vehicle-cell" title={part.vehicle}>{part.vehicle}</td><td><span className="category-label">{part.category}</span></td><td>{part.unit}</td><td className="align-right"><div className={`quantity ${status === 'Out of Stock' ? 'quantity-empty' : ''}`}>{part.quantity}<span> / {part.minimum}</span></div></td><td><span className="rack-label">{part.rack || '—'}</span></td><td className="align-right price-cell"><div className="price-stack">{!hideBuyPrices && <span><small>Buy</small> ₹{formatRupees(part.purchasePrice)}</span>}<span><small>Sell</small> ₹{formatRupees(part.sellingPrice)}</span></div></td><td><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td><td><PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isReadOnly} editDisabled={isLoading || deletingId === part.id} deleteDisabled={isLoading || deletingId === part.id} /></td>
+          <td><div className="part-name">{part.name}</div><div className="part-subline">{part.brand} <span>·</span> {part.type}</div></td><td><code>{part.number}</code></td><td className="vehicle-cell" title={part.vehicle}>{part.vehicle}</td><td><span className="category-label">{part.category}</span></td><td>{part.unit}</td><td className="align-right"><div className={`quantity ${status === 'Out of Stock' ? 'quantity-empty' : ''}`}>{part.quantity}<span> / {part.minimum}</span></div></td><td><span className="rack-label">{part.rack || '—'}</span></td><td className="align-right price-cell"><div className="price-stack">{!hideBuyPrices && <span><small>Buy</small> ₹{formatRupees(part.purchasePrice)}</span>}<span><small>Sell</small> ₹{formatRupees(part.sellingPrice)}</span></div></td><td><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td><td><PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isLoading || adjustingId === part.id || deletingId === part.id} editDisabled={isLoading || adjustingId === part.id || deletingId === part.id} deleteDisabled={isLoading || adjustingId === part.id || deletingId === part.id} /></td>
         </tr>; })}
       </tbody></table>{isLoading ? <div className="empty-state"><strong>Loading inventory from database…</strong><span>Checking backend connection.</span></div> : visible.length === 0 && <div className="empty-state"><Search size={22} /><strong>No matching parts</strong><span>Try a different search or clear the selected filters.</span></div>}</div>
       <div className="mobile-catalog">{visible.map((part) => { const status = getPartStatus(part); const metadata = [...new Set([part.brand, part.type, part.category].filter(Boolean))]; return <article className="mobile-part" key={part.number}>
         <div className="mobile-part-head"><div><div className="part-name">{part.name}</div><code>{part.number}</code></div><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></div>
         <p className="mobile-vehicle">{part.vehicle}</p><div className="mobile-part-meta">{metadata.join(' · ')}</div>
         <div className="mobile-part-grid"><span>STOCK<b>{formatQuantity(part)}</b></span><span>RACK<b>{part.rack || '—'}</b></span>{!hideBuyPrices && <span>BUY<b>₹{formatRupees(part.purchasePrice)}</b></span>}<span>SELL<b>₹{formatRupees(part.sellingPrice)}</b></span></div>
-        <PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isReadOnly} editDisabled={isLoading || deletingId === part.id} deleteDisabled={isLoading || deletingId === part.id} />
+        <PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isLoading || adjustingId === part.id || deletingId === part.id} editDisabled={isLoading || adjustingId === part.id || deletingId === part.id} deleteDisabled={isLoading || adjustingId === part.id || deletingId === part.id} />
       </article>; })}</div>
       <footer className="table-footer"><span>Showing <strong>{visible.length}</strong> of <strong>{parts.length}</strong> parts</span><span>Stock status updates automatically from quantity and minimum</span></footer>
     </section>
@@ -320,8 +349,13 @@ export default function App() {
 }
 
 function matchesSearch(part, term) {
-  const searchable = [part.name, part.number, part.brand, part.vehicle, part.category, part.type, part.unit, part.notes].join(' ').toLowerCase();
-  const words = new Set(searchable.split(/[^a-z0-9.]+/).filter(Boolean));
+  const cleanTerm = term.trim().toLowerCase();
+  if (!cleanTerm) return true;
+  const searchable = [part.name, part.number, part.brand, part.vehicle, part.category, part.type, part.unit, part.notes]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+  const words = new Set(searchable.split(/[^a-z0-9._-]+/).filter(Boolean));
   const aliases = { wire: ['cable'], indicator: ['turn signal'], turn: ['indicator'], signal: ['indicator'], bearing: ['wheel bearing', 'cone set'], oil: ['engine oil', 'gear oil', 'fork oil'], lever: ['clutch lever', 'brake lever'] };
-  return term.split(/\s+/).every((word) => words.has(word) || aliases[word]?.some((alias) => searchable.includes(alias)));
+  return cleanTerm.split(/\s+/).every((word) => searchable.includes(word) || words.has(word) || aliases[word]?.some((alias) => searchable.includes(alias)));
 }
