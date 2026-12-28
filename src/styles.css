@@ -7,7 +7,7 @@ button, input, select { font: inherit; } button { cursor: pointer; } button:disa
 .topbar { height: 74px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; }
 .brand-mark { width: 35px; height: 35px; display: grid; place-items: center; color: white; background: #244b3b; border-radius: 9px; }
 .brand-name { color: #26332e; font-weight: 700; font-size: 15px; line-height: 1; }.brand-name>span { color: #54806a; }.brand-name small { display: block; margin-top: 5px; font: 500 8px var(--mono); color: #89918c; letter-spacing: 1.1px; }
-.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 24px; }.saved-indicator { display: flex; align-items: center; gap: 8px; color: #717c76; font-size: 12px; }.saved-indicator>span { width: 7px; height: 7px; border-radius: 50%; background: #64a47b; box-shadow: 0 0 0 3px #e1eee3; }
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: 24px; }.status-indicators { display: flex; align-items: center; gap: 14px; }.saved-indicator,.api-indicator { display: flex; align-items: center; gap: 8px; color: #717c76; font-size: 12px; white-space: nowrap; }.saved-indicator>span,.api-indicator>span { width: 7px; height: 7px; border-radius: 50%; background: #64a47b; box-shadow: 0 0 0 3px #e1eee3; }.api-checking>span { background: #c9a145; box-shadow: 0 0 0 3px #f6eed6; }.api-offline>span { background: #c95b4e; box-shadow: 0 0 0 3px #f8e3e0; }
 .header-actions { display: flex; align-items: center; gap: 7px; }
 .settings-menu { position: relative; }
 .settings-menu summary { width: 37px; height: 37px; display: grid; place-items: center; list-style: none; border: 1px solid #dce1dc; border-radius: 6px; color: #4a5650; background: #fbfcfa; cursor: pointer; }
@@ -48,6 +48,8 @@ button, input, select { font: inherit; } button { cursor: pointer; } button:disa
 	.header-actions { gap: 5px; }
 	.header-actions .button,.settings-menu summary { width: 40px; min-height: 40px; height: 40px; padding: 0; }
 	.header-actions .action-label,.saved-indicator { display: none; }
+	.api-indicator { font-size: 10px; gap: 5px; margin-right: 6px; }
+	.api-indicator>span { width: 6px; height: 6px; box-shadow: 0 0 0 2px #e1eee3; }
 	.page-heading { min-height: 0; padding: 9px 0 10px; align-items: center; }
 	.heading-copy .eyebrow,.heading-copy p { display: none; }
 	h1 { margin: 0; font-size: 22px; }

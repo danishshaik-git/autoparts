@@ -1,0 +1,198 @@
+const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000';
+const DEFAULT_TIMEOUT_MS = 8000;
+
+export const API_BASE_URL = (
+  import.meta.env?.VITE_API_BASE_URL || DEFAULT_API_BASE_URL
+).replace(/\/+$/, '');
+
+export class ApiError extends Error {
+  constructor(message, { status = null, detail = null, cause = null } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.detail = detail;
+    if (cause) this.cause = cause;
+  }
+}
+
+async function requestJson(path, { method = 'GET', params = null, timeoutMs = DEFAULT_TIMEOUT_MS, signal = null } = {}) {
+  const url = new URL(`${API_BASE_URL}${path}`);
+  if (params) {
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== null && value !== '') {
+        url.searchParams.set(key, String(value));
+      }
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  try {
+    const response = await fetch(url.toString(), {
+      method,
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+
+    const contentType = response.headers.get('content-type') || '';
+    const isJson = contentType.includes('application/json');
+    const body = isJson ? await response.json().catch(() => null) : await response.text().catch(() => '');
+
+    if (!response.ok) {
+      const detail =
+        body && typeof body === 'object' && 'detail' in body
+          ? typeof body.detail === 'string'
+            ? body.detail
+            : JSON.stringify(body.detail)
+          : typeof body === 'string' && body.trim()
+            ? body.trim()
+            : response.statusText || 'Request failed';
+      throw new ApiError(`API error ${response.status}: ${detail}`, {
+        status: response.status,
+        detail,
+      });
+    }
+
+    return body;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    if (error?.name === 'AbortError') {
+      throw new ApiError(`API request timed out after ${timeoutMs}ms (${method} ${path})`, {
+        cause: error,
+      });
+    }
+    throw new ApiError(`API network error (${method} ${path}): ${error?.message || 'Unable to reach backend'}`, {
+      cause: error,
+    });
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+const VEHICLE_TYPE_RE = /Vehicle type:\s*([^.;|\n]+)/i;
+const COMPAT_VEHICLE_RE = /Compatible vehicle\s*\(unverified,\s*manual mapping pending\):\s*([^.;\n]+)/i;
+
+function parseSeedNotes(notes) {
+  if (typeof notes !== 'string' || !notes.trim()) {
+    return { parsedType: '', parsedVehicle: '' };
+  }
+  const typeMatch = notes.match(VEHICLE_TYPE_RE);
+  const vehicleMatch = notes.match(COMPAT_VEHICLE_RE);
+  return {
+    parsedType: typeMatch ? typeMatch[1].trim() : '',
+    parsedVehicle: vehicleMatch ? vehicleMatch[1].trim() : '',
+  };
+}
+
+const STATUS_LABEL_MAP = {
+  available: 'Available',
+  low_stock: 'Low Stock',
+  out_of_stock: 'Out of Stock',
+};
+
+export function mapApiPartToUiPart(apiPart) {
+  if (!apiPart || typeof apiPart !== 'object') {
+    throw new TypeError('mapApiPartToUiPart expected an API part object');
+  }
+
+  const stock = apiPart.stock ?? {};
+  const summaries = Array.isArray(apiPart.compatible_vehicle_summaries)
+    ? apiPart.compatible_vehicle_summaries.filter(Boolean)
+    : [];
+  const vehicleIds = Array.isArray(apiPart.compatible_vehicle_ids)
+    ? apiPart.compatible_vehicle_ids
+    : [];
+  const hasVerifiedCompat = summaries.length > 0;
+  const { parsedType, parsedVehicle } = parseSeedNotes(apiPart.notes);
+
+  const quantity = Number(stock.quantity ?? apiPart.quantity ?? 0);
+  const minimum = Number(stock.minimum_stock ?? apiPart.minimum_stock ?? 0);
+  const rack = stock.rack_location ?? apiPart.rack_location ?? '';
+  const unit = stock.unit ?? apiPart.unit ?? 'piece';
+  const purchasePrice = Number(apiPart.purchase_price ?? 0);
+  const sellingPrice = Number(apiPart.selling_price ?? 0);
+  const stockStatus = apiPart.stock_status ?? (
+    quantity === 0 ? 'out_of_stock' : quantity <= minimum ? 'low_stock' : 'available'
+  );
+  const vehicleDisplay = hasVerifiedCompat ? summaries.join(' / ') : parsedVehicle;
+
+  return {
+    id: apiPart.id,
+    name: apiPart.part_name ?? '',
+    part_name: apiPart.part_name ?? '',
+    number: apiPart.part_number ?? '',
+    part_number: apiPart.part_number ?? '',
+    brand: apiPart.brand ?? '',
+    type: parsedType || 'Universal',
+    vehicle_type: parsedType || 'Universal',
+    vehicle: vehicleDisplay,
+    compatible_vehicle: vehicleDisplay,
+    compatibility_verified: hasVerifiedCompat,
+    compatible_vehicle_ids: vehicleIds,
+    compatible_vehicle_summaries: summaries,
+    category: apiPart.category_name ?? '',
+    category_id: apiPart.category_id ?? null,
+    supplier_id: apiPart.supplier_id ?? null,
+    supplier_name: apiPart.supplier_name ?? '',
+    supplierName: apiPart.supplier_name ?? '',
+    supplier_part_number: apiPart.supplier_part_number ?? null,
+    quantity,
+    minimum,
+    minimum_stock: minimum,
+    unit,
+    rack,
+    rack_location: rack,
+    purchasePrice,
+    purchase_price: purchasePrice,
+    sellingPrice,
+    selling_price: sellingPrice,
+    notes: apiPart.notes ?? '',
+    is_active: apiPart.is_active ?? true,
+    stock_status: stockStatus,
+    status: STATUS_LABEL_MAP[stockStatus] ?? 'Available',
+    created_at: apiPart.created_at ?? null,
+    updated_at: apiPart.updated_at ?? null,
+  };
+}
+
+export function getHealth(options) {
+  return requestJson('/health', options);
+}
+
+export function getCategories(options) {
+  return requestJson('/api/categories', options);
+}
+
+export function getSuppliers(options) {
+  return requestJson('/api/suppliers', options);
+}
+
+export function getVehicles(options) {
+  return requestJson('/api/vehicles', options);
+}
+
+export function getParts(params = {}, options = {}) {
+  const { search, category_id, supplier_id, vehicle_id, status, limit, offset } = params;
+  return requestJson('/api/parts', {
+    ...options,
+    params: { search, category_id, supplier_id, vehicle_id, status, limit, offset },
+  });
+}
+
+export function getPart(partId, options) {
+  if (partId === undefined || partId === null || partId === '') {
+    throw new TypeError('getPart requires a valid partId');
+  }
+  return requestJson(`/api/parts/${encodeURIComponent(partId)}`, options);
+}
+
+export function getInventorySummary(options) {
+  return requestJson('/api/inventory/summary', options);
+}
