@@ -29,6 +29,20 @@ This is the FastAPI backend for Galaxy AutoParts, featuring PostgreSQL connectio
    createdb -h /tmp galaxy_autoparts_dev
    ```
 
+## Database Migrations (Alembic)
+
+With the virtual environment active in `backend/`:
+```sh
+alembic current
+alembic heads
+alembic upgrade head
+```
+
+To generate a new migration after editing `app/models.py`:
+```sh
+alembic revision --autogenerate -m "describe change"
+```
+
 ## Run the API
 
 With the virtual environment active in `backend/`:
