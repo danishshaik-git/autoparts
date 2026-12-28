@@ -14,6 +14,10 @@ from app.schemas import (
     PartRead,
     PartCreate,
     PartUpdate,
+    StockMovementCreate,
+    StockMovementRead,
+    StockAdjustmentResponse,
+    PaginatedStockMovements,
     PartPrice,
     PartStock,
     PartCompatibilitySummary,
@@ -928,3 +932,117 @@ def delete_part(
     except Exception:
         db.rollback()
         raise HTTPException(status_code=500, detail="Failed to delete part")
+
+
+# -- D3: POST /api/parts/{part_id}/stock-movements --
+@router.post(
+    "/parts/{part_id}/stock-movements",
+    response_model=StockAdjustmentResponse,
+    status_code=201,
+)
+def create_stock_movement(
+    part_id: int,
+    data: StockMovementCreate,
+    db: Session = Depends(get_db),
+):
+    """Atomically adjust a part's stock balance and record a stock movement."""
+    try:
+        # Lock the part row to prevent concurrent overselling
+        part = db.execute(
+            select(Part).where(Part.id == part_id).with_for_update()
+        ).scalar_one_or_none()
+        if part is None:
+            raise HTTPException(status_code=404, detail="Part not found")
+
+        previous_quantity = part.quantity
+        new_quantity = previous_quantity + data.quantity_change
+        if new_quantity < 0:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Insufficient stock: cannot remove {abs(data.quantity_change)} "
+                    f"when available quantity is {previous_quantity}"
+                ),
+            )
+
+        # DB schema enforces reason NOT NULL and btrim(reason) <> ''.
+        effective_reason = (
+            data.reason
+            if data.reason is not None
+            else data.movement_type.replace("_", " ").capitalize()
+        )
+
+        part.quantity = new_quantity
+        movement = StockMovement(
+            part_id=part.id,
+            movement_type=data.movement_type,
+            quantity_change=data.quantity_change,
+            reason=effective_reason,
+            note=data.note,
+        )
+        db.add(movement)
+        db.commit()
+        db.refresh(part)
+        db.refresh(movement)
+
+        return StockAdjustmentResponse(
+            movement=StockMovementRead.model_validate(movement),
+            part=_build_part_read(db, part),
+            previous_quantity=previous_quantity,
+            new_quantity=new_quantity,
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Stock movement violates a database constraint",
+        )
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to adjust stock")
+
+
+# -- D3: GET /api/parts/{part_id}/stock-movements --
+@router.get(
+    "/parts/{part_id}/stock-movements",
+    response_model=PaginatedStockMovements,
+)
+def list_stock_movements(
+    part_id: int,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """List paginated stock movement history for a part, newest first."""
+    part = db.get(Part, part_id)
+    if part is None:
+        raise HTTPException(status_code=404, detail="Part not found")
+
+    total = db.execute(
+        select(func.count(StockMovement.id)).where(StockMovement.part_id == part_id)
+    ).scalar_one()
+
+    movements = (
+        db.execute(
+            select(StockMovement)
+            .where(StockMovement.part_id == part_id)
+            .order_by(StockMovement.created_at.desc(), StockMovement.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        .scalars()
+        .all()
+    )
+
+    items = [StockMovementRead.model_validate(m) for m in movements]
+    return PaginatedStockMovements(
+        items=items,
+        total=total,
+        limit=limit,
+        offset=offset,
+        has_next=(offset + limit) < total,
+    )

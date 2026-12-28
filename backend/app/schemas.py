@@ -406,3 +406,73 @@ class PartUpdate(BaseModel):
         if v is None:
             raise ValueError("compatible_vehicle_ids must not be null")
         return _dedupe_preserve_order(v)
+
+
+# -- Stock movement schemas (Task D3) --
+
+
+StockMovementType = Literal["stock_in", "sale", "return", "damage", "adjustment"]
+
+
+class StockMovementCreate(BaseModel):
+    quantity_change: int
+    movement_type: StockMovementType
+    reason: Optional[str] = Field(None, max_length=255)
+    note: Optional[str] = Field(None, max_length=1000)
+
+    @validator("quantity_change")
+    def quantity_change_nonzero(cls, v: int) -> int:
+        if v == 0:
+            raise ValueError("quantity_change must not be 0")
+        return v
+
+    @validator("reason", "note", pre=True)
+    def normalize_optional_text(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str):
+            trimmed = v.strip()
+            return trimmed if trimmed else None
+        return v
+
+    @validator("movement_type")
+    def validate_sign_for_movement_type(cls, v: str, values) -> str:
+        qty = values.get("quantity_change")
+        if qty is not None:
+            if v in ("stock_in", "return") and qty <= 0:
+                raise ValueError(
+                    f"quantity_change must be positive for movement_type '{v}'"
+                )
+            if v in ("sale", "damage") and qty >= 0:
+                raise ValueError(
+                    f"quantity_change must be negative for movement_type '{v}'"
+                )
+        return v
+
+
+class StockMovementRead(BaseModel):
+    id: int
+    part_id: int
+    movement_type: StockMovementType
+    quantity_change: int
+    reason: Optional[str] = None
+    note: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class StockAdjustmentResponse(BaseModel):
+    movement: StockMovementRead
+    part: PartRead
+    previous_quantity: int
+    new_quantity: int
+
+
+class PaginatedStockMovements(BaseModel):
+    items: List[StockMovementRead]
+    total: int
+    limit: int
+    offset: int
+    has_next: bool

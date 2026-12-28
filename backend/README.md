@@ -215,3 +215,57 @@ Error handling:
 - `409`: duplicate `part_number` (case-insensitive, trimmed), or deleting a part still referenced by `stock_movements` (stock history is never cascade-deleted).
 
 Deleting an unreferenced part removes its `part_compatibility` rows and the part atomically. Initial `quantity` may be set on create, without creating a stock movement record.
+
+## Stock movements and adjustments
+
+Adjust a part's stock balance atomically (with row-level locking via `SELECT ... FOR UPDATE`) and inspect its paginated movement history:
+
+| Method | Endpoint | Success |
+|---|---|---:|
+| POST | `/api/parts/{part_id}/stock-movements` | 201 |
+| GET | `/api/parts/{part_id}/stock-movements` | 200 |
+
+Allowed `movement_type` values and sign rules:
+- `stock_in`: `quantity_change` must be **positive** (`> 0`)
+- `return`: `quantity_change` must be **positive** (`> 0`)
+- `sale`: `quantity_change` must be **negative** (`< 0`)
+- `damage`: `quantity_change` must be **negative** (`< 0`)
+- `adjustment`: `quantity_change` may be positive or negative, but **never `0`**
+
+Example stock increase:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/parts/1/stock-movements \
+  -H "Content-Type: application/json" \
+  -d '{
+    "quantity_change": 5,
+    "movement_type": "stock_in",
+    "reason": "Supplier delivery",
+    "note": "Invoice #1042"
+  }'
+```
+
+Example stock decrease:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/parts/1/stock-movements \
+  -H "Content-Type: application/json" \
+  -d '{
+    "quantity_change": -12,
+    "movement_type": "sale",
+    "reason": "Counter sale"
+  }'
+```
+
+Example paginated history (newest first, deterministic order `created_at DESC, id DESC`; `limit` 1–200 default 100, `offset >= 0` default 0):
+
+```bash
+curl "http://127.0.0.1:8000/api/parts/1/stock-movements?limit=10&offset=0"
+```
+
+Error handling:
+- `422`: `quantity_change = 0`, invalid `movement_type`, sign-rule mismatch (e.g., negative `stock_in` or positive `sale`), or invalid `limit`/`offset`.
+- `404`: missing part on `POST` or `GET`.
+- `409`: insufficient stock (removal would make quantity negative); no movement is created and quantity remains unchanged.
+
+Note: `reason` and `note` are optional in the API request (trimmed; blank becomes `null`). Because `stock_movements.reason` is `NOT NULL` and non-blank in PostgreSQL, when `reason` is omitted or blank it is stored as a default label derived from `movement_type` (e.g. `Stock in`).
