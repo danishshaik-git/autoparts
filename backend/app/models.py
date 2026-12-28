@@ -253,3 +253,27 @@ class StockMovement(Base):
         Index("idx_stock_movements_created_desc", created_at.desc()),
         Index("idx_stock_movements_type_created", movement_type, created_at.desc()),
     )
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(BigInteger, Identity(always=False), primary_key=True)
+    username = Column(Text, nullable=False)
+    password_hash = Column(Text, nullable=False)
+    role = Column(Text, nullable=False)
+    is_active = Column(Boolean, nullable=False, server_default="true")
+    last_login_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(
+        TIMESTAMP(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    __table_args__ = (
+        CheckConstraint("btrim(username) <> ''", name="users_username_not_empty_check"),
+        CheckConstraint("role IN ('owner', 'staff')", name="users_role_check"),
+        Index("idx_users_username_lower", func.lower(func.btrim(username)), unique=True),
+    )

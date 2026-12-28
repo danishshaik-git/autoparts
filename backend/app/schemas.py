@@ -204,7 +204,7 @@ class PartRead(BaseModel):
     supplier_id: Optional[int] = None
     supplier_part_number: Optional[str] = None
     stock: PartStock
-    purchase_price: float
+    purchase_price: Optional[float] = None
     selling_price: float
     notes: Optional[str] = None
     is_active: bool
@@ -228,7 +228,7 @@ class InventorySummary(BaseModel):
     available: int
     low_stock: int
     out_of_stock: int
-    estimated_reorder_cost: float
+    estimated_reorder_cost: Optional[float] = None
 
     class Config:
         from_attributes = True
@@ -476,3 +476,29 @@ class PaginatedStockMovements(BaseModel):
     limit: int
     offset: int
     has_next: bool
+
+
+# -- Auth schemas (Task G1) --
+
+
+UserRole = Literal["owner", "staff"]
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., max_length=100)
+    password: str = Field(..., min_length=1, max_length=256)
+
+    @validator("username")
+    def trim_username(cls, v: str) -> str:
+        trimmed = v.strip()
+        if not trimmed:
+            raise ValueError("username must not be empty")
+        return trimmed
+
+
+class UserRead(BaseModel):
+    username: str
+    role: UserRole
+
+    class Config:
+        from_attributes = True

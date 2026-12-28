@@ -5,8 +5,9 @@ from sqlalchemy.exc import IntegrityError
 from typing import List, Optional, Literal
 from decimal import Decimal
 
+from app.auth import get_current_user, require_owner
 from app.database import get_db, engine
-from app.models import Category, Supplier, Vehicle, Part, PartCompatibility, StockMovement
+from app.models import Category, Supplier, Vehicle, Part, PartCompatibility, StockMovement, User
 from app.schemas import (
     CategoryRead,
     SupplierRead,
@@ -35,7 +36,11 @@ from app.schemas import (
 )
 
 
-router = APIRouter(prefix="/api", tags=["inventory"])
+router = APIRouter(
+    prefix="/api",
+    tags=["inventory"],
+    dependencies=[Depends(get_current_user)],
+)
 
 
 # -- Task C: GET /api/categories --
@@ -66,6 +71,7 @@ def list_vehicles(db: Session = Depends(get_db)):
 @router.get("/parts", response_model=PaginatedParts)
 def list_parts(
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
     search: Optional[str] = Query(None, description="Search part number or part name"),
     category_id: Optional[int] = Query(None, description="Filter by category ID"),
     supplier_id: Optional[int] = Query(None, description="Filter by supplier ID"),
@@ -179,7 +185,9 @@ def list_parts(
                 unit=part.unit,
                 rack_location=part.rack_location,
             ),
-            purchase_price=float(part.purchase_price),
+            purchase_price=(
+                float(part.purchase_price) if current_user.role == "owner" else None
+            ),
             selling_price=float(part.selling_price),
             notes=part.notes,
             is_active=part.is_active,
@@ -204,7 +212,11 @@ def list_parts(
 
 # -- Task C: GET /api/parts/{part_id} --
 @router.get("/parts/{part_id}", response_model=PartRead)
-def get_part(part_id: int, db: Session = Depends(get_db)):
+def get_part(
+    part_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Get a single part by ID."""
     part = db.get(Part, part_id)
     if part is None:
@@ -243,7 +255,9 @@ def get_part(part_id: int, db: Session = Depends(get_db)):
             unit=part.unit,
             rack_location=part.rack_location,
         ),
-        purchase_price=float(part.purchase_price),
+        purchase_price=(
+            float(part.purchase_price) if current_user.role == "owner" else None
+        ),
         selling_price=float(part.selling_price),
         notes=part.notes,
         is_active=part.is_active,
@@ -265,7 +279,10 @@ def get_part(part_id: int, db: Session = Depends(get_db)):
 
 # -- Task C: GET /api/inventory/summary --
 @router.get("/inventory/summary", response_model=InventorySummary)
-def inventory_summary(db: Session = Depends(get_db)):
+def inventory_summary(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Get inventory summary statistics."""
     # Total parts
     total_parts = db.execute(select(func.count(Part.id))).scalar_one()
@@ -286,26 +303,29 @@ def inventory_summary(db: Session = Depends(get_db)):
     )
     out_of_stock = db.execute(select(func.count(Part.id)).where(Part.quantity == 0)).scalar_one()
 
-    # Estimated reorder cost using the documented formula:
-    # For every part where quantity <= minimum_stock:
-    #   suggested_order_quantity = max(minimum_stock * 2 - quantity, minimum_stock)
-    #   estimated_reorder_cost += suggested_order_quantity * purchase_price
-    estimated_reorder_cost = Decimal("0")
-    reorder_parts = db.execute(
-        select(Part).where(Part.quantity <= Part.minimum_stock)
-    ).scalars().all()
-    for part in reorder_parts:
-        suggested_order_quantity = max(
-            int(part.minimum_stock * 2 - part.quantity), part.minimum_stock
-        )
-        estimated_reorder_cost += Decimal(str(part.purchase_price)) * suggested_order_quantity
+    estimated_reorder_cost_value: Optional[float] = None
+    if current_user.role == "owner":
+        # Estimated reorder cost using the documented formula:
+        # For every part where quantity <= minimum_stock:
+        #   suggested_order_quantity = max(minimum_stock * 2 - quantity, minimum_stock)
+        #   estimated_reorder_cost += suggested_order_quantity * purchase_price
+        estimated_reorder_cost = Decimal("0")
+        reorder_parts = db.execute(
+            select(Part).where(Part.quantity <= Part.minimum_stock)
+        ).scalars().all()
+        for part in reorder_parts:
+            suggested_order_quantity = max(
+                int(part.minimum_stock * 2 - part.quantity), part.minimum_stock
+            )
+            estimated_reorder_cost += Decimal(str(part.purchase_price)) * suggested_order_quantity
+        estimated_reorder_cost_value = float(estimated_reorder_cost.quantize(Decimal("0.01")))
 
     return InventorySummary(
         total_parts=total_parts,
         available=available,
         low_stock=low_stock,
         out_of_stock=out_of_stock,
-        estimated_reorder_cost=float(estimated_reorder_cost.quantize(Decimal("0.01"))),
+        estimated_reorder_cost=estimated_reorder_cost_value,
     )
 
 
@@ -314,6 +334,7 @@ def inventory_summary(db: Session = Depends(get_db)):
 def create_category(
     data: CategoryCreate,
     db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
 ):
     """Create a new category."""
     # Check for duplicate name (case-insensitive trim)
@@ -340,6 +361,7 @@ def update_category(
     category_id: int,
     data: CategoryUpdate,
     db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
 ):
     """Update a category (partial update)."""
     category = db.get(Category, category_id)
@@ -378,6 +400,7 @@ def update_category(
 def delete_category(
     category_id: int,
     db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
 ):
     """Delete a category. Fails if referenced by parts."""
     category = db.get(Category, category_id)
@@ -411,6 +434,7 @@ def delete_category(
 def create_supplier(
     data: SupplierCreate,
     db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
 ):
     """Create a new supplier."""
     # Check for duplicate GSTIN (normalized)
@@ -450,6 +474,7 @@ def update_supplier(
     supplier_id: int,
     data: SupplierUpdate,
     db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
 ):
     """Update a supplier (partial update)."""
     supplier = db.get(Supplier, supplier_id)
@@ -515,6 +540,7 @@ def update_supplier(
 def delete_supplier(
     supplier_id: int,
     db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
 ):
     """Delete a supplier. Fails if referenced by parts."""
     supplier = db.get(Supplier, supplier_id)
@@ -547,6 +573,7 @@ def delete_supplier(
 def create_vehicle(
     data: VehicleCreate,
     db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
 ):
     """Create a new vehicle."""
     # Check for duplicate make/model/variant/year combination
@@ -591,6 +618,7 @@ def update_vehicle(
     vehicle_id: int,
     data: VehicleUpdate,
     db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
 ):
     """Update a vehicle (partial update)."""
     vehicle = db.get(Vehicle, vehicle_id)
@@ -641,6 +669,7 @@ def update_vehicle(
 def delete_vehicle(
     vehicle_id: int,
     db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
 ):
     """Delete a vehicle. Fails if referenced by part_compatibility."""
     vehicle = db.get(Vehicle, vehicle_id)
@@ -707,7 +736,7 @@ def _validate_part_references(
             )
 
 
-def _build_part_read(db: Session, part: Part) -> PartRead:
+def _build_part_read(db: Session, part: Part, include_buy_price: bool = True) -> PartRead:
     category = db.get(Category, part.category_id)
     supplier = db.get(Supplier, part.supplier_id) if part.supplier_id is not None else None
     comp_vehicle_ids = list(
@@ -749,7 +778,9 @@ def _build_part_read(db: Session, part: Part) -> PartRead:
             unit=part.unit,
             rack_location=part.rack_location,
         ),
-        purchase_price=float(part.purchase_price),
+        purchase_price=(
+            float(part.purchase_price) if include_buy_price else None
+        ),
         selling_price=float(part.selling_price),
         notes=part.notes,
         is_active=part.is_active,
@@ -768,8 +799,14 @@ def _build_part_read(db: Session, part: Part) -> PartRead:
 def create_part(
     data: PartCreate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Create a new part with optional vehicle compatibility links."""
+    if current_user.role != "owner" and "purchase_price" in data.model_fields_set:
+        raise HTTPException(
+            status_code=403,
+            detail="Owner permission required to set purchase_price",
+        )
     _validate_part_references(
         db,
         category_id=data.category_id,
@@ -813,7 +850,7 @@ def create_part(
 
         db.commit()
         db.refresh(part)
-        return _build_part_read(db, part)
+        return _build_part_read(db, part, include_buy_price=current_user.role == "owner")
     except HTTPException:
         db.rollback()
         raise
@@ -834,6 +871,7 @@ def update_part(
     part_id: int,
     data: PartUpdate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Partially update a part and optionally replace its compatibility set."""
     part = db.get(Part, part_id)
@@ -841,6 +879,11 @@ def update_part(
         raise HTTPException(status_code=404, detail="Part not found")
 
     update_data = data.model_dump(exclude_unset=True)
+    if current_user.role != "owner" and "purchase_price" in update_data:
+        raise HTTPException(
+            status_code=403,
+            detail="Owner permission required to update purchase_price",
+        )
 
     _validate_part_references(
         db,
@@ -879,7 +922,7 @@ def update_part(
 
         db.commit()
         db.refresh(part)
-        return _build_part_read(db, part)
+        return _build_part_read(db, part, include_buy_price=current_user.role == "owner")
     except HTTPException:
         db.rollback()
         raise
@@ -899,6 +942,7 @@ def update_part(
 def delete_part(
     part_id: int,
     db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
 ):
     """Delete a part and its compatibility links. Fails if referenced by stock movements."""
     part = db.get(Part, part_id)
@@ -944,6 +988,7 @@ def create_stock_movement(
     part_id: int,
     data: StockMovementCreate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Atomically adjust a part's stock balance and record a stock movement."""
     try:
@@ -988,7 +1033,7 @@ def create_stock_movement(
 
         return StockAdjustmentResponse(
             movement=StockMovementRead.model_validate(movement),
-            part=_build_part_read(db, part),
+            part=_build_part_read(db, part, include_buy_price=current_user.role == "owner"),
             previous_quantity=previous_quantity,
             new_quantity=new_quantity,
         )

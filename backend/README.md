@@ -296,3 +296,36 @@ Safety rules:
 - To import missing categories/parts after reviewing the dry-run, run `.venv/bin/python scripts/seed_catalog.py --apply` from `backend/`.
 - Apply is idempotent and single-transaction: existing parts are skipped untouched, no rows are deleted, and errors roll back.
 - On apply, free-text vehicle type/compatibility is preserved in `parts.notes` as unverified manual-mapping information.
+
+
+## Authentication & Role Permissions (Task G1)
+
+All `/api/*` inventory endpoints require authentication via a signed JWT stored in an `HttpOnly`, `SameSite=Lax` cookie (`gap_session`). `GET /health` remains public. There is no public signup.
+
+### Environment variables
+Documented with placeholders in `backend/.env.example`:
+- `AUTH_SECRET_KEY`: required random string (at least 32 characters). Startup/auth fails clearly if missing or too short.
+- `APP_ENV`: `development` (default) or `production`.
+- `AUTH_COOKIE_SECURE`: optional override (`true`/`false`). Defaults to `true` when `APP_ENV=production` (HTTPS).
+- `AUTH_TOKEN_EXPIRE_MINUTES`: session expiry in minutes (default `480`).
+
+### Auth endpoints
+| Method | Endpoint | Access | Notes |
+|---|---|---|---|
+| POST | `/api/auth/login` | Public | Verifies Argon2id password hash, sets `HttpOnly`, `SameSite=Lax` cookie. Generic `401` on invalid/inactive user. |
+| POST | `/api/auth/logout` | Public | Clears the session cookie. |
+| GET | `/api/auth/me` | Authenticated | Returns `{ "username", "role" }` only. |
+
+### Roles
+- **`owner`**: full access — sees `purchase_price` and `estimated_reorder_cost`, can create/update/delete master data and parts, and can adjust stock.
+- **`staff`**: can read inventory and master data, add/edit parts, and adjust stock (`+/-`). Cannot delete parts or write master data (`403`). Cannot see `purchase_price` or `estimated_reorder_cost` (returned as `null`). Explicitly sending `purchase_price` on part create/update returns `403`.
+
+### Create a user (local CLI)
+```sh
+cd backend
+.venv/bin/python scripts/create_user.py
+```
+Reads username, role (`owner`/`staff`), and password interactively via `getpass`. Never pass passwords in CLI arguments or commit them.
+
+### CORS & frontend note
+CORS allows credentials (`allow_credentials=True`) for Vite origins (`http://localhost:5173`, `http://127.0.0.1:5173`) without wildcards. Until Task G2 wires the frontend login UI and `credentials: 'include'`, the frontend will fall back to offline/local mode because unauthenticated API requests now return `401`.
