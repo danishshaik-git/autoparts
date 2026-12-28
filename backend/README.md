@@ -23,7 +23,6 @@ This is the FastAPI backend for Galaxy AutoParts, featuring PostgreSQL connectio
    cp .env.example .env
    ```
    *(Ensure `.env` points to your PostgreSQL database, e.g. using Unix socket `/tmp`: `DATABASE_URL=postgresql+psycopg://postgresql@/galaxy_autoparts_dev?host=/tmp`)*
-
 5. Ensure the development database `galaxy_autoparts_dev` exists in PostgreSQL:
    ```sh
    createdb -h /tmp galaxy_autoparts_dev
@@ -52,13 +51,75 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 The API is available at `http://127.0.0.1:8000`.
 
-## Verification & Testing
+## API Endpoints
 
-- **Health Check**:
-  ```sh
-  curl http://127.0.0.1:8000/health
-  ```
-- **Database Connection Test**:
-  ```python
-  python -c "from app.database import engine; conn = engine.connect(); print('Connected successfully:', conn.closed == False); conn.close()"
-  ```
+### GET /api/categories
+List all categories.
+
+### GET /api/suppliers
+List all suppliers.
+
+### GET /api/vehicles
+List all vehicles.
+
+### GET /api/parts
+List parts with search, filters, and pagination.
+
+**Query parameters:**
+- `search` (string) - Search across part number, part name, and brand
+- `category_id` (int, optional) - Filter by category ID
+- `supplier_id` (int, optional) - Filter by supplier ID
+- `vehicle_id` (int, optional) - Filter by compatible vehicle ID
+- `status` (Literal["available", "low_stock", "out_of_stock"], optional) - Filter by stock status
+- `limit` (int, 1-200, default 100) - Pagination limit
+- `offset` (int, default 0) - Pagination offset
+
+**Stock status rule:**
+- `quantity = 0` → `out_of_stock`
+- `quantity ≤ minimum_stock` → `low_stock`
+- `quantity > minimum_stock` → `available`
+
+**Deterministic ordering:** by `part_number`, then `id`
+
+### GET /api/parts/{part_id}
+Get a single part by ID. Returns 404 if not found.
+
+### GET /api/inventory/summary
+Get inventory summary statistics.
+
+**Returns:**
+- `total_parts` - Total count of parts
+- `available` - Parts with `quantity > minimum_stock`
+- `low_stock` - Parts with `0 < quantity ≤ minimum_stock`
+- `out_of_stock` - Parts with `quantity = 0`
+- `estimated_reorder_cost` - Calculated using the reorder formula:
+  - For every part where `quantity ≤ minimum_stock`:
+    - `suggested_order_quantity = max(minimum_stock * 2 - quantity, minimum_stock)`
+    - `estimated_reorder_cost += suggested_order_quantity * purchase_price`
+
+## Health Check
+
+```sh
+curl http://127.0.0.1:8000/health
+```
+
+**Expected response:**
+```json
+{"status": "ok", "service": "galaxy-autoparts-api"}
+```
+
+## Example Requests
+
+```sh
+# List all categories
+curl http://127.0.0.1:8000/api/categories
+
+# List parts with search
+curl "http://127.0.0.1:8000/api/parts?search=brake"
+
+# List available parts only
+curl "http://127.0.0.1:8000/api/parts?status=available"
+
+# Get inventory summary
+curl http://127.0.0.1:8000/api/inventory/summary
+```

@@ -1,7 +1,10 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.routers.inventory import router as inventory_router
+
 app = FastAPI(title="Galaxy AutoParts API")
+app.include_router(inventory_router)
 
 app.add_middleware(
     CORSMiddleware,
