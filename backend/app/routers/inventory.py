@@ -1,16 +1,19 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import select, func, and_, or_, exists
-from typing import List, Optional
+from sqlalchemy import select, func, and_, or_, exists, delete
+from sqlalchemy.exc import IntegrityError
+from typing import List, Optional, Literal
 from decimal import Decimal
 
 from app.database import get_db, engine
-from app.models import Category, Supplier, Vehicle, Part, PartCompatibility
+from app.models import Category, Supplier, Vehicle, Part, PartCompatibility, StockMovement
 from app.schemas import (
     CategoryRead,
     SupplierRead,
     VehicleRead,
     PartRead,
+    PartCreate,
+    PartUpdate,
     PartPrice,
     PartStock,
     PartCompatibilitySummary,
@@ -133,12 +136,12 @@ def list_parts(
     compatible_vehicles = {}
     if part_ids:
         vehicle_query = (
-            select(PartCompatibility.part_id, func.group_concat(PartCompatibility.vehicle_id.distinct()))
+            select(PartCompatibility.part_id, func.array_agg(PartCompatibility.vehicle_id.distinct()))
             .where(PartCompatibility.part_id.in_(part_ids))
             .group_by(PartCompatibility.part_id)
         )
         vehicle_results = db.execute(vehicle_query).all()
-        compatible_vehicles = {str(r.part_id): [int(x) for x in r[0].split(",") if x] for r in vehicle_results}
+        compatible_vehicles = {str(r.part_id): list(r[1] or []) for r in vehicle_results}
 
     # Build category and supplier names
     category_map = {
@@ -667,3 +670,261 @@ def get_stock_status(quantity: int, minimum_stock: int) -> str:
     if quantity <= minimum_stock:
         return "low_stock"
     return "available"
+
+
+def _validate_part_references(
+    db: Session,
+    *,
+    category_id: Optional[int] = None,
+    supplier_id: Optional[int] = None,
+    compatible_vehicle_ids: Optional[List[int]] = None,
+) -> None:
+    if category_id is not None and db.get(Category, category_id) is None:
+        raise HTTPException(
+            status_code=422, detail=f"Category ID {category_id} does not exist"
+        )
+    if supplier_id is not None and db.get(Supplier, supplier_id) is None:
+        raise HTTPException(
+            status_code=422, detail=f"Supplier ID {supplier_id} does not exist"
+        )
+    if compatible_vehicle_ids:
+        existing_ids = set(
+            db.execute(
+                select(Vehicle.id).where(Vehicle.id.in_(compatible_vehicle_ids))
+            )
+            .scalars()
+            .all()
+        )
+        missing_ids = [vid for vid in compatible_vehicle_ids if vid not in existing_ids]
+        if missing_ids:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Compatible vehicle ID(s) do not exist: {missing_ids}",
+            )
+
+
+def _build_part_read(db: Session, part: Part) -> PartRead:
+    category = db.get(Category, part.category_id)
+    supplier = db.get(Supplier, part.supplier_id) if part.supplier_id is not None else None
+    comp_vehicle_ids = list(
+        db.execute(
+            select(PartCompatibility.vehicle_id)
+            .where(PartCompatibility.part_id == part.id)
+            .order_by(PartCompatibility.vehicle_id)
+        )
+        .scalars()
+        .all()
+    )
+    comp_summaries: List[str] = []
+    if comp_vehicle_ids:
+        vehicles_by_id = {
+            v.id: v
+            for v in db.execute(
+                select(Vehicle).where(Vehicle.id.in_(comp_vehicle_ids))
+            )
+            .scalars()
+            .all()
+        }
+        comp_summaries = [
+            f"{vehicles_by_id[vid].make} {vehicles_by_id[vid].model}"
+            for vid in comp_vehicle_ids
+            if vid in vehicles_by_id
+        ]
+
+    return PartRead(
+        id=part.id,
+        part_name=part.part_name,
+        part_number=part.part_number,
+        brand=part.brand,
+        category_id=part.category_id,
+        supplier_id=part.supplier_id,
+        supplier_part_number=part.supplier_part_number,
+        stock=PartStock(
+            quantity=part.quantity,
+            minimum_stock=part.minimum_stock,
+            unit=part.unit,
+            rack_location=part.rack_location,
+        ),
+        purchase_price=float(part.purchase_price),
+        selling_price=float(part.selling_price),
+        notes=part.notes,
+        is_active=part.is_active,
+        created_at=str(part.created_at) if part.created_at else None,
+        updated_at=str(part.updated_at) if part.updated_at else None,
+        category_name=category.name if category is not None else None,
+        supplier_name=supplier.name if supplier is not None else None,
+        compatible_vehicle_ids=comp_vehicle_ids,
+        compatible_vehicle_summaries=comp_summaries,
+        stock_status=get_stock_status(part.quantity, part.minimum_stock),
+    )
+
+
+# -- D2: POST /api/parts --
+@router.post("/parts", response_model=PartRead, status_code=201)
+def create_part(
+    data: PartCreate,
+    db: Session = Depends(get_db),
+):
+    """Create a new part with optional vehicle compatibility links."""
+    _validate_part_references(
+        db,
+        category_id=data.category_id,
+        supplier_id=data.supplier_id,
+        compatible_vehicle_ids=data.compatible_vehicle_ids,
+    )
+
+    existing = db.execute(
+        select(Part.id).where(
+            func.lower(func.btrim(Part.part_number)) == data.part_number.lower()
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Part number '{data.part_number}' already exists",
+        )
+
+    try:
+        part = Part(
+            part_name=data.part_name,
+            part_number=data.part_number,
+            brand=data.brand,
+            category_id=data.category_id,
+            supplier_id=data.supplier_id,
+            supplier_part_number=data.supplier_part_number,
+            quantity=data.quantity,
+            minimum_stock=data.minimum_stock,
+            unit=data.unit,
+            rack_location=data.rack_location,
+            purchase_price=data.purchase_price,
+            selling_price=data.selling_price,
+            notes=data.notes,
+            is_active=data.is_active,
+        )
+        db.add(part)
+        db.flush()
+
+        for vehicle_id in data.compatible_vehicle_ids:
+            db.add(PartCompatibility(part_id=part.id, vehicle_id=vehicle_id))
+
+        db.commit()
+        db.refresh(part)
+        return _build_part_read(db, part)
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Part violates a uniqueness or referential constraint",
+        )
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to create part")
+
+
+# -- D2: PATCH /api/parts/{part_id} --
+@router.patch("/parts/{part_id}", response_model=PartRead)
+def update_part(
+    part_id: int,
+    data: PartUpdate,
+    db: Session = Depends(get_db),
+):
+    """Partially update a part and optionally replace its compatibility set."""
+    part = db.get(Part, part_id)
+    if part is None:
+        raise HTTPException(status_code=404, detail="Part not found")
+
+    update_data = data.model_dump(exclude_unset=True)
+
+    _validate_part_references(
+        db,
+        category_id=update_data.get("category_id"),
+        supplier_id=update_data.get("supplier_id"),
+        compatible_vehicle_ids=update_data.get("compatible_vehicle_ids"),
+    )
+
+    if "part_number" in update_data:
+        existing = db.execute(
+            select(Part.id).where(
+                func.lower(func.btrim(Part.part_number))
+                == update_data["part_number"].lower(),
+                Part.id != part_id,
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Part number '{update_data['part_number']}' already exists",
+            )
+
+    try:
+        replace_compat = "compatible_vehicle_ids" in update_data
+        new_vehicle_ids = update_data.pop("compatible_vehicle_ids", None)
+
+        for field_name, field_value in update_data.items():
+            setattr(part, field_name, field_value)
+
+        if replace_compat:
+            db.execute(
+                delete(PartCompatibility).where(PartCompatibility.part_id == part_id)
+            )
+            for vehicle_id in new_vehicle_ids:
+                db.add(PartCompatibility(part_id=part_id, vehicle_id=vehicle_id))
+
+        db.commit()
+        db.refresh(part)
+        return _build_part_read(db, part)
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Part update violates a uniqueness or referential constraint",
+        )
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to update part")
+
+
+# -- D2: DELETE /api/parts/{part_id} --
+@router.delete("/parts/{part_id}", status_code=204)
+def delete_part(
+    part_id: int,
+    db: Session = Depends(get_db),
+):
+    """Delete a part and its compatibility links. Fails if referenced by stock movements."""
+    part = db.get(Part, part_id)
+    if part is None:
+        raise HTTPException(status_code=404, detail="Part not found")
+
+    has_movements = db.execute(
+        select(StockMovement.id).where(StockMovement.part_id == part_id).limit(1)
+    ).scalar_one_or_none()
+    if has_movements is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete part: still referenced by stock movements",
+        )
+
+    try:
+        db.execute(
+            delete(PartCompatibility).where(PartCompatibility.part_id == part_id)
+        )
+        db.delete(part)
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete part: still referenced by other records",
+        )
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to delete part")

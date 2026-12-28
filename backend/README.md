@@ -164,3 +164,54 @@ curl -X POST http://127.0.0.1:8000/api/vehicles \
 ```
 
 PATCH requests update only supplied fields. Invalid input returns `422`, a missing record returns `404`, and duplicates or deleting a record still referenced by parts/compatibility returns `409`. Referenced records are not cascade-deleted.
+
+## Parts write endpoints
+
+Parts support create, partial update (including atomic vehicle compatibility replacement) and delete:
+
+| Method | Endpoint | Success |
+|---|---|---:|
+| POST | `/api/parts` | 201 |
+| PATCH | `/api/parts/{part_id}` | 200 |
+| DELETE | `/api/parts/{part_id}` | 204 |
+
+Example part creation (`part_name`, `part_number` and `category_id` are required; `unit` defaults to `piece`; `compatible_vehicle_ids` defaults to `[]` and duplicates are removed preserving order):
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/parts \
+  -H "Content-Type: application/json" \
+  -d '{
+    "part_name": "Front Brake Pad Set",
+    "part_number": "HRO-SPL-BRK01",
+    "brand": "Example Brand",
+    "category_id": 1,
+    "supplier_id": 1,
+    "quantity": 10,
+    "minimum_stock": 5,
+    "unit": "set",
+    "rack_location": "A-12",
+    "purchase_price": "110.00",
+    "selling_price": "180.00",
+    "compatible_vehicle_ids": [1, 2]
+  }'
+```
+
+Example partial update (omitted fields stay unchanged; providing `compatible_vehicle_ids` replaces the full compatibility set atomically; explicit `null` for `compatible_vehicle_ids` returns `422`):
+
+```bash
+curl -X PATCH http://127.0.0.1:8000/api/parts/1 \
+  -H "Content-Type: application/json" \
+  -d '{
+    "part_name": "Front Brake Pad Set Updated",
+    "quantity": 8,
+    "purchase_price": "115.50",
+    "compatible_vehicle_ids": [1]
+  }'
+```
+
+Error handling:
+- `422`: blank/whitespace-only required text, invalid `unit` (must be `piece`, `pair`, `set`, `kit`, `bottle`, `pack`, or `roll`), negative quantity/minimum_stock/prices, explicit `null` for non-nullable fields or `compatible_vehicle_ids`, or non-existent referenced `category_id`, `supplier_id` or `compatible_vehicle_ids`.
+- `404`: missing part on `PATCH` or `DELETE`.
+- `409`: duplicate `part_number` (case-insensitive, trimmed), or deleting a part still referenced by `stock_movements` (stock history is never cascade-deleted).
+
+Deleting an unreferenced part removes its `part_compatibility` rows and the part atomically. Initial `quantity` may be set on create, without creating a stock movement record.

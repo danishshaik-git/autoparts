@@ -1,4 +1,5 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import List, Optional, Literal
 from pydantic import BaseModel, Field, validator
 
@@ -273,3 +274,135 @@ class ErrorResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# -- Part write schemas (Task D2) --
+
+
+VALID_PART_UNITS = ("piece", "pair", "set", "kit", "bottle", "pack", "roll")
+
+
+def _dedupe_preserve_order(values: List[int]) -> List[int]:
+    seen = set()
+    result: List[int] = []
+    for item in values:
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return result
+
+
+class PartCreate(BaseModel):
+    part_name: str = Field(..., max_length=255)
+    part_number: str = Field(..., max_length=100)
+    brand: Optional[str] = Field(None, max_length=100)
+    category_id: int
+    supplier_id: Optional[int] = None
+    supplier_part_number: Optional[str] = Field(None, max_length=100)
+    quantity: int = Field(default=0, ge=0)
+    minimum_stock: int = Field(default=0, ge=0)
+    unit: str = Field(default="piece", max_length=32)
+    rack_location: Optional[str] = Field(None, max_length=100)
+    purchase_price: Decimal = Field(default=Decimal("0.00"), ge=0)
+    selling_price: Decimal = Field(default=Decimal("0.00"), ge=0)
+    notes: Optional[str] = Field(None, max_length=1000)
+    is_active: bool = True
+    compatible_vehicle_ids: List[int] = Field(default_factory=list)
+
+    @validator("part_name", "part_number")
+    def required_text_not_blank(cls, v: str) -> str:
+        trimmed = v.strip()
+        if not trimmed:
+            raise ValueError("must not be empty or whitespace-only")
+        return trimmed
+
+    @validator("unit")
+    def validate_unit(cls, v: str) -> str:
+        trimmed = v.strip().lower()
+        if not trimmed:
+            raise ValueError("unit must not be empty or whitespace-only")
+        if trimmed not in VALID_PART_UNITS:
+            raise ValueError(f"unit must be one of: {', '.join(VALID_PART_UNITS)}")
+        return trimmed
+
+    @validator("brand", "supplier_part_number", "rack_location", "notes", pre=True)
+    def normalize_optional_text(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str):
+            trimmed = v.strip()
+            return trimmed if trimmed else None
+        return v
+
+    @validator("purchase_price", "selling_price")
+    def quantize_price(cls, v: Decimal) -> Decimal:
+        return v.quantize(Decimal("0.01"))
+
+    @validator("compatible_vehicle_ids")
+    def dedupe_vehicle_ids(cls, v: List[int]) -> List[int]:
+        return _dedupe_preserve_order(v)
+
+
+class PartUpdate(BaseModel):
+    part_name: Optional[str] = Field(None, max_length=255)
+    part_number: Optional[str] = Field(None, max_length=100)
+    brand: Optional[str] = Field(None, max_length=100)
+    category_id: Optional[int] = None
+    supplier_id: Optional[int] = None
+    supplier_part_number: Optional[str] = Field(None, max_length=100)
+    quantity: Optional[int] = Field(None, ge=0)
+    minimum_stock: Optional[int] = Field(None, ge=0)
+    unit: Optional[str] = Field(None, max_length=32)
+    rack_location: Optional[str] = Field(None, max_length=100)
+    purchase_price: Optional[Decimal] = Field(None, ge=0)
+    selling_price: Optional[Decimal] = Field(None, ge=0)
+    notes: Optional[str] = Field(None, max_length=1000)
+    is_active: Optional[bool] = None
+    compatible_vehicle_ids: Optional[List[int]] = None
+
+    @validator("part_name", "part_number")
+    def required_text_not_blank_if_provided(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            raise ValueError("must not be null")
+        trimmed = v.strip()
+        if not trimmed:
+            raise ValueError("must not be empty or whitespace-only")
+        return trimmed
+
+    @validator("category_id", "quantity", "minimum_stock", "is_active")
+    def non_nullable_fields(cls, v):
+        if v is None:
+            raise ValueError("must not be null")
+        return v
+
+    @validator("unit")
+    def validate_unit_if_provided(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            raise ValueError("unit must not be null")
+        trimmed = v.strip().lower()
+        if not trimmed:
+            raise ValueError("unit must not be empty or whitespace-only")
+        if trimmed not in VALID_PART_UNITS:
+            raise ValueError(f"unit must be one of: {', '.join(VALID_PART_UNITS)}")
+        return trimmed
+
+    @validator("brand", "supplier_part_number", "rack_location", "notes", pre=True)
+    def normalize_optional_text(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str):
+            trimmed = v.strip()
+            return trimmed if trimmed else None
+        return v
+
+    @validator("purchase_price", "selling_price")
+    def quantize_price_if_provided(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        if v is None:
+            raise ValueError("price must not be null")
+        return v.quantize(Decimal("0.01"))
+
+    @validator("compatible_vehicle_ids")
+    def validate_vehicle_ids_if_provided(cls, v: Optional[List[int]]) -> Optional[List[int]]:
+        if v is None:
+            raise ValueError("compatible_vehicle_ids must not be null")
+        return _dedupe_preserve_order(v)
