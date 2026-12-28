@@ -15,7 +15,7 @@ export class ApiError extends Error {
   }
 }
 
-async function requestJson(path, { method = 'GET', params = null, timeoutMs = DEFAULT_TIMEOUT_MS, signal = null } = {}) {
+async function requestJson(path, { method = 'GET', params = null, body: requestBody = undefined, timeoutMs = DEFAULT_TIMEOUT_MS, signal = null } = {}) {
   const url = new URL(`${API_BASE_URL}${path}`);
   if (params) {
     for (const [key, value] of Object.entries(params)) {
@@ -33,12 +33,19 @@ async function requestJson(path, { method = 'GET', params = null, timeoutMs = DE
     else signal.addEventListener('abort', onExternalAbort, { once: true });
   }
 
+  const headers = { Accept: 'application/json' };
+  const fetchOptions = { method, headers, signal: controller.signal };
+  if (requestBody !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    fetchOptions.body = JSON.stringify(requestBody);
+  }
+
   try {
-    const response = await fetch(url.toString(), {
-      method,
-      headers: { Accept: 'application/json' },
-      signal: controller.signal,
-    });
+    const response = await fetch(url.toString(), fetchOptions);
+
+    if (response.status === 204) {
+      return null;
+    }
 
     const contentType = response.headers.get('content-type') || '';
     const isJson = contentType.includes('application/json');
@@ -89,6 +96,24 @@ function parseSeedNotes(notes) {
     parsedType: typeMatch ? typeMatch[1].trim() : '',
     parsedVehicle: vehicleMatch ? vehicleMatch[1].trim() : '',
   };
+}
+
+export function buildNotesWithDisplayMeta(existingNotes, type, vehicle) {
+  const base = typeof existingNotes === 'string' ? existingNotes : '';
+  const parts = base
+    .split(/\s*\|\s*|\n+/)
+    .map((segment) => segment.trim())
+    .filter(
+      (segment) =>
+        segment &&
+        !segment.match(/^Vehicle type:\s*/i) &&
+        !segment.match(/^Compatible vehicle\s*\(unverified,\s*manual mapping pending\):\s*/i)
+    );
+  const cleanType = typeof type === 'string' ? type.trim() : '';
+  const cleanVehicle = typeof vehicle === 'string' ? vehicle.trim() : '';
+  if (cleanType) parts.push(`Vehicle type: ${cleanType}`);
+  if (cleanVehicle) parts.push(`Compatible vehicle (unverified, manual mapping pending): ${cleanVehicle}`);
+  return parts.length > 0 ? parts.join(' | ') : null;
 }
 
 const STATUS_LABEL_MAP = {
@@ -195,4 +220,33 @@ export function getPart(partId, options) {
 
 export function getInventorySummary(options) {
   return requestJson('/api/inventory/summary', options);
+}
+
+export function createPart(payload, options) {
+  return requestJson('/api/parts', {
+    ...options,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updatePart(partId, payload, options) {
+  if (partId === undefined || partId === null || partId === '') {
+    throw new TypeError('updatePart requires a valid partId');
+  }
+  return requestJson(`/api/parts/${encodeURIComponent(partId)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function deletePart(partId, options) {
+  if (partId === undefined || partId === null || partId === '') {
+    throw new TypeError('deletePart requires a valid partId');
+  }
+  return requestJson(`/api/parts/${encodeURIComponent(partId)}`, {
+    ...options,
+    method: 'DELETE',
+  });
 }
