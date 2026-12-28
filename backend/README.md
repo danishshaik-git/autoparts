@@ -270,7 +270,7 @@ Error handling:
 
 Note: `reason` and `note` are optional in the API request (trimmed; blank becomes `null`). Because `stock_movements.reason` is `NOT NULL` and non-blank in PostgreSQL, when `reason` is omitted or blank it is stored as a default label derived from `movement_type` (e.g. `Stock in`).
 
-## Catalog Seed Audit (Dry-Run Only)
+## Catalog Seed Audit and Import
 
 The canonical sample catalog lives at `backend/data/catalog_seed.csv` (111 records: **45** original parts from `src/data.js` + **66** expanded parts from `src/expanded-catalog.csv`). It is generated reproducibly from the frontend catalog logic with:
 
@@ -293,4 +293,6 @@ Safety rules:
 - No fake supplier records (`Sample supplier`) are created; `supplier_id` remains `NULL`.
 - Free-text `type` and `compatible_vehicle` values are preserved and reported for manual mapping; no vehicle records or compatibility links are invented automatically.
 - Existing parts matched by case-insensitive trimmed `part_number` are never overwritten (preserving live quantities and prices).
-- Live database import is **not approved yet**; do not run with `--apply` until the audit report and mapping decisions are reviewed and approved.
+- To import missing categories/parts after reviewing the dry-run, run `.venv/bin/python scripts/seed_catalog.py --apply` from `backend/`.
+- Apply is idempotent and single-transaction: existing parts are skipped untouched, no rows are deleted, and errors roll back.
+- On apply, free-text vehicle type/compatibility is preserved in `parts.notes` as unverified manual-mapping information.

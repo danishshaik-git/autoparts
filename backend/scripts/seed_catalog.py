@@ -301,6 +301,21 @@ def check_db_state(report: AuditReport) -> Optional[Dict[str, object]]:
     }
 
 
+
+def _seed_notes(row) -> str:
+    parts = ["Sample seed data - verify fitment and price."]
+    if row.raw_type:
+        parts.append(f"Vehicle type: {row.raw_type}.")
+    if row.raw_compatible_vehicle:
+        parts.append(
+            "Compatible vehicle (unverified, manual mapping pending): "
+            f"{row.raw_compatible_vehicle}."
+        )
+    if row.notes and row.notes not in parts[0]:
+        parts.append(row.notes)
+    return " ".join(parts)
+
+
 def apply_import(report: AuditReport) -> None:
     """Idempotent import (--apply only). Never overwrites existing parts or deletes rows."""
     from sqlalchemy import func, select
@@ -349,7 +364,7 @@ def apply_import(report: AuditReport) -> None:
                     rack_location=row.rack_location,
                     purchase_price=row.purchase_price,
                     selling_price=row.selling_price,
-                    notes=row.notes,
+                    notes=_seed_notes(row),
                     is_active=True,
                 )
             )
