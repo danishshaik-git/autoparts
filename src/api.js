@@ -34,7 +34,7 @@ async function requestJson(path, { method = 'GET', params = null, body: requestB
   }
 
   const headers = { Accept: 'application/json' };
-  const fetchOptions = { method, headers, signal: controller.signal };
+  const fetchOptions = { method, headers, credentials: 'include', signal: controller.signal };
   if (requestBody !== undefined) {
     headers['Content-Type'] = 'application/json';
     fetchOptions.body = JSON.stringify(requestBody);
@@ -141,7 +141,9 @@ export function mapApiPartToUiPart(apiPart) {
   const minimum = Number(stock.minimum_stock ?? apiPart.minimum_stock ?? 0);
   const rack = stock.rack_location ?? apiPart.rack_location ?? '';
   const unit = stock.unit ?? apiPart.unit ?? 'piece';
-  const purchasePrice = Number(apiPart.purchase_price ?? 0);
+  const rawPurchasePrice = apiPart.purchase_price;
+  const purchasePrice =
+    rawPurchasePrice === null || rawPurchasePrice === undefined ? null : Number(rawPurchasePrice);
   const sellingPrice = Number(apiPart.selling_price ?? 0);
   const stockStatus = apiPart.stock_status ?? (
     quantity === 0 ? 'out_of_stock' : quantity <= minimum ? 'low_stock' : 'available'
@@ -271,4 +273,23 @@ export function getStockMovements(partId, params = {}, options = {}) {
     ...options,
     params: { limit, offset },
   });
+}
+
+export function login(username, password, options) {
+  return requestJson('/api/auth/login', {
+    ...options,
+    method: 'POST',
+    body: { username, password },
+  });
+}
+
+export function logout(options) {
+  return requestJson('/api/auth/logout', {
+    ...options,
+    method: 'POST',
+  });
+}
+
+export function getCurrentUser(options) {
+  return requestJson('/api/auth/me', options);
 }
