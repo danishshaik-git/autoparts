@@ -123,3 +123,44 @@ curl "http://127.0.0.1:8000/api/parts?status=available"
 # Get inventory summary
 curl http://127.0.0.1:8000/api/inventory/summary
 ```
+## Master-data write endpoints
+
+Categories, suppliers and vehicles support create, partial update and delete:
+
+| Method | Endpoint | Success |
+|---|---|---:|
+| POST | `/api/categories` | 201 |
+| PATCH | `/api/categories/{category_id}` | 200 |
+| DELETE | `/api/categories/{category_id}` | 204 |
+| POST | `/api/suppliers` | 201 |
+| PATCH | `/api/suppliers/{supplier_id}` | 200 |
+| DELETE | `/api/suppliers/{supplier_id}` | 204 |
+| POST | `/api/vehicles` | 201 |
+| PATCH | `/api/vehicles/{vehicle_id}` | 200 |
+| DELETE | `/api/vehicles/{vehicle_id}` | 204 |
+
+Example category creation:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/categories \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Brakes","description":"Brake parts"}'
+```
+
+Example supplier creation. GSTIN is optional; when provided it is trimmed, uppercased and must contain exactly 15 alphanumeric characters:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/suppliers \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Example Supplier","gstin":"36ABCDE1234F1Z5"}'
+```
+
+Example vehicle creation. `vehicle_type` must be one of `bike`, `scooter`, `moped`, `three_wheeler` or `other`, and `year_from` must not be greater than `year_to`:
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/vehicles \
+  -H "Content-Type: application/json" \
+  -d '{"make":"Honda","model":"Activa","vehicle_type":"scooter","fuel_type":"petrol","year_from":2018,"year_to":2024}'
+```
+
+PATCH requests update only supplied fields. Invalid input returns `422`, a missing record returns `404`, and duplicates or deleting a record still referenced by parts/compatibility returns `409`. Referenced records are not cascade-deleted.

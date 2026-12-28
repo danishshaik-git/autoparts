@@ -1,9 +1,31 @@
 from datetime import datetime
 from typing import List, Optional, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, validator
 
 
 # -- Category schemas --
+
+
+class CategoryCreate(BaseModel):
+    name: str = Field(..., max_length=100)
+    description: Optional[str] = Field(None, max_length=500)
+
+    @validator("name")
+    def name_not_whitespace(cls, v):
+        if v.strip() == "":
+            raise ValueError("name must not be whitespace-only")
+        return v.strip()
+
+
+class CategoryUpdate(BaseModel):
+    name: Optional[str] = Field(None, max_length=100)
+    description: Optional[str] = Field(None, max_length=500)
+
+    @validator("name")
+    def name_not_whitespace_if_provided(cls, v):
+        if v is not None and v.strip() == "":
+            raise ValueError("name must not be whitespace-only")
+        return v
 
 
 class CategoryRead(BaseModel):
@@ -18,6 +40,52 @@ class CategoryRead(BaseModel):
 
 
 # -- Supplier schemas --
+
+
+class SupplierCreate(BaseModel):
+    name: str = Field(..., max_length=100)
+    contact_person: Optional[str] = Field(None, max_length=100)
+    phone: Optional[str] = Field(None, max_length=32)
+    email: Optional[str] = Field(None, max_length=254)
+    gstin: Optional[str] = Field(None, min_length=15, max_length=15, pattern=r"^[0-9A-Z]{15}$")
+    address: Optional[str] = Field(None, max_length=500)
+    notes: Optional[str] = Field(None, max_length=500)
+    is_active: bool = True
+
+    @validator("name")
+    def name_not_whitespace(cls, v):
+        if v.strip() == "":
+            raise ValueError("name must not be whitespace-only")
+        return v.strip()
+
+    @validator("gstin", pre=True, always=True)
+    def gstin_normalize(cls, v):
+        if v is not None:
+            return v.strip().upper() or None or None
+        return v
+
+
+class SupplierUpdate(BaseModel):
+    name: Optional[str] = Field(None, max_length=100)
+    contact_person: Optional[str] = Field(None, max_length=100)
+    phone: Optional[str] = Field(None, max_length=32)
+    email: Optional[str] = Field(None, max_length=254)
+    gstin: Optional[str] = Field(None, min_length=15, max_length=15, pattern=r"^[0-9A-Z]{15}$")
+    address: Optional[str] = Field(None, max_length=500)
+    notes: Optional[str] = Field(None, max_length=500)
+    is_active: Optional[bool] = None
+
+    @validator("name")
+    def name_not_whitespace_if_provided(cls, v):
+        if v is not None and v.strip() == "":
+            raise ValueError("name must not be whitespace-only")
+        return v
+
+    @validator("gstin", pre=True, always=True)
+    def gstin_normalize_if_provided(cls, v):
+        if v is not None:
+            return v.strip().upper() or None or None
+        return v
 
 
 class SupplierRead(BaseModel):
@@ -39,6 +107,57 @@ class SupplierRead(BaseModel):
 # -- Vehicle schemas --
 
 
+class VehicleCreate(BaseModel):
+    make: str = Field(..., max_length=100)
+    model: str = Field(..., max_length=100)
+    variant: Optional[str] = Field(None, max_length=50)
+    vehicle_type: str = Field(..., max_length=20)
+    fuel_type: Optional[str] = Field(None, max_length=20)
+    year_from: Optional[int] = Field(None, ge=1886, le=2200)
+    year_to: Optional[int] = Field(None, ge=1886, le=2200)
+    notes: Optional[str] = Field(None, max_length=500)
+
+    @validator("vehicle_type")
+    def vehicle_type_must_be_valid(cls, v):
+        valid_types = ["bike", "scooter", "moped", "three_wheeler", "other"]
+        if v.lower() not in valid_types:
+            raise ValueError(f"vehicle_type must be one of {valid_types}")
+        return v.lower()
+
+    @validator("year_to")
+    def year_to_not_lt_year_from(cls, v, values):
+        year_from = values.get("year_from")
+        if v is not None and year_from is not None and year_from > v:
+            raise ValueError("year_from must not be greater than year_to")
+        return v
+
+
+class VehicleUpdate(BaseModel):
+    make: Optional[str] = Field(None, max_length=100)
+    model: Optional[str] = Field(None, max_length=100)
+    variant: Optional[str] = Field(None, max_length=50)
+    vehicle_type: Optional[str] = Field(None, max_length=20)
+    fuel_type: Optional[str] = Field(None, max_length=20)
+    year_from: Optional[int] = Field(None, ge=1886, le=2200)
+    year_to: Optional[int] = Field(None, ge=1886, le=2200)
+    notes: Optional[str] = Field(None, max_length=500)
+
+    @validator("vehicle_type")
+    def vehicle_type_valid_if_provided(cls, v):
+        if v is not None:
+            valid_types = ["bike", "scooter", "moped", "three_wheeler", "other"]
+            if v.lower() not in valid_types:
+                raise ValueError(f"vehicle_type must be one of {valid_types}")
+        return v
+
+    @validator("year_to")
+    def year_to_not_lt_year_from_if_both_provided(cls, v, values):
+        year_from = values.get("year_from")
+        if v is not None and year_from is not None and year_from > v:
+            raise ValueError("year_from must not be greater than year_to")
+        return v
+
+
 class VehicleRead(BaseModel):
     id: int
     make: str
@@ -54,10 +173,6 @@ class VehicleRead(BaseModel):
 
     class Config:
         from_attributes = True
-
-
-# -- Part schemas --
-
 
 class PartPrice(BaseModel):
     purchase_price: float
