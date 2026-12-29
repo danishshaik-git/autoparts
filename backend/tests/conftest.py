@@ -68,7 +68,7 @@ os.environ.setdefault("AUTH_SECRET_KEY", "test-only-auth-secret-key-at-least-32-
 os.environ.setdefault("APP_ENV", "development")
 os.environ.setdefault("AUTH_COOKIE_SECURE", "false")
 
-from app.auth import hash_password  # noqa: E402
+from app.auth import hash_password, login_rate_limiter  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
@@ -102,11 +102,13 @@ def setup_test_schema():
 
 @pytest.fixture(autouse=True)
 def clean_tables():
-    """Truncate all tables before each test for full isolation."""
+    """Truncate all tables and reset rate limiter before each test for full isolation."""
+    login_rate_limiter.reset()
     table_names = ", ".join(f'"{t.name}"' for t in reversed(Base.metadata.sorted_tables))
     with test_engine.begin() as conn:
         conn.execute(text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE"))
     yield
+    login_rate_limiter.reset()
 
 
 @pytest.fixture()

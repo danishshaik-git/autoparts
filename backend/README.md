@@ -423,6 +423,9 @@ To use a different disposable PostgreSQL database, set `TEST_DATABASE_URL` (its 
 - `APP_ENV=production` — enables fail-fast production checks and defaults session cookies to `Secure`.
 - `CORS_ALLOWED_ORIGINS` — comma-separated explicit HTTPS frontend origins (no `*` wildcards allowed with credentials).
 - `AUTH_COOKIE_SECURE` — leave unset in production (or set `true`). Setting `false` when `APP_ENV=production` fails startup.
+- `LOGIN_MAX_FAILED_ATTEMPTS` — positive integer (default `5` failed attempts per username+IP).
+- `LOGIN_WINDOW_MINUTES` — positive integer sliding window in minutes (default `15`).
+- `TRUST_PROXY_HEADERS` — default `false`; set `true` only behind a trusted reverse proxy that overwrites `X-Forwarded-For`.
 
 **Frontend:**
 - `VITE_API_BASE_URL` — production API base URL (HTTPS, no trailing slash).
@@ -444,4 +447,4 @@ npm run build
 ### Important safety notes
 - **Never run `seed_catalog.py --apply` on production** — it contains 111 sample parts and prices.
 - **Same-site deployment:** session cookies use `HttpOnly` + `SameSite=Lax`. Host the frontend and API on the same registrable domain (or proxy `/api` under the frontend origin) so browsers reliably send the session cookie.
-- **Login rate limiting:** must be configured at the platform/reverse proxy layer (or added in a follow-up task) before public internet exposure.
+- **Login rate limiting & security headers (Task L6a):** `POST /api/auth/login` uses a thread-safe **in-process** sliding-window limiter (default: 5 failures / 15 min per normalized username + IP, returning `429` with `Retry-After`). Because state is in-process, multi-worker/multi-instance deployments should also enforce rate limiting at the reverse proxy or shared store. API responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, and `Strict-Transport-Security` when `APP_ENV=production`. CSP is intentionally deferred so FastAPI `/docs` continues working in development. Auth events are logged via Python `logging` with username/IP/status only (never passwords, cookies, hashes, or secrets).

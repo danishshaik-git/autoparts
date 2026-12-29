@@ -1,8 +1,11 @@
 """Authentication and authorization utilities for Galaxy AutoParts."""
 
 import os
+import threading
+import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Callable, Optional
 
 import jwt
 from argon2 import PasswordHasher
@@ -58,6 +61,106 @@ def validate_cookie_settings() -> None:
 def validate_auth_config() -> None:
     get_auth_secret_key()
     validate_cookie_settings()
+    get_login_max_failed_attempts()
+    get_login_window_minutes()
+
+
+def _parse_positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be a positive integer.") from exc
+    if value <= 0:
+        raise RuntimeError(f"{name} must be a positive integer.")
+    return value
+
+
+def get_login_max_failed_attempts() -> int:
+    return _parse_positive_int_env("LOGIN_MAX_FAILED_ATTEMPTS", 5)
+
+
+def get_login_window_minutes() -> int:
+    return _parse_positive_int_env("LOGIN_WINDOW_MINUTES", 15)
+
+
+def trust_proxy_headers() -> bool:
+    return os.getenv("TRUST_PROXY_HEADERS", "").strip().lower() in ("true", "1", "yes")
+
+
+def get_client_ip(request: Request) -> str:
+    if trust_proxy_headers():
+        forwarded = request.headers.get("x-forwarded-for", "")
+        if forwarded:
+            first_ip = forwarded.split(",", 1)[0].strip()
+            if first_ip:
+                return first_ip
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+class LoginRateLimiter:
+    """Thread-safe in-process sliding-window rate limiter for failed logins.
+
+    Intended for single-instance deployments; multi-worker or multi-instance
+    deployments should enforce rate limiting in a shared store or reverse proxy.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._failures: dict[tuple[str, str], deque[float]] = {}
+
+    def _prune(self, key: tuple[str, str], now: float, window_seconds: int) -> deque[float]:
+        bucket = self._failures.get(key)
+        if bucket is None:
+            bucket = deque()
+            self._failures[key] = bucket
+        cutoff = now - window_seconds
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        return bucket
+
+    def check_blocked(self, username: str, client_ip: str) -> Optional[int]:
+        max_attempts = get_login_max_failed_attempts()
+        window_seconds = get_login_window_minutes() * 60
+        key = (username.strip().lower(), client_ip)
+        now = self._clock()
+        with self._lock:
+            bucket = self._prune(key, now, window_seconds)
+            if len(bucket) >= max_attempts:
+                retry_after = max(1, int(window_seconds - (now - bucket[0])) + 1)
+                return retry_after
+            if not bucket:
+                self._failures.pop(key, None)
+        return None
+
+    def record_failure(self, username: str, client_ip: str) -> int:
+        max_attempts = get_login_max_failed_attempts()
+        window_seconds = get_login_window_minutes() * 60
+        key = (username.strip().lower(), client_ip)
+        now = self._clock()
+        with self._lock:
+            bucket = self._prune(key, now, window_seconds)
+            bucket.append(now)
+            if len(bucket) >= max_attempts:
+                return max(1, int(window_seconds - (now - bucket[0])) + 1)
+        return 0
+
+    def record_success(self, username: str, client_ip: str) -> None:
+        key = (username.strip().lower(), client_ip)
+        with self._lock:
+            self._failures.pop(key, None)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._failures.clear()
+
+
+login_rate_limiter = LoginRateLimiter()
 
 
 def is_cookie_secure() -> bool:
