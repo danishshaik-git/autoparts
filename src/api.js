@@ -149,7 +149,9 @@ export function mapApiPartToUiPart(apiPart) {
   const stockStatus = apiPart.stock_status ?? (
     quantity === 0 ? 'out_of_stock' : quantity <= minimum ? 'low_stock' : 'available'
   );
-  const vehicleDisplay = hasVerifiedCompat ? summaries.join(' / ') : parsedVehicle;
+  const vehicleDisplay = hasVerifiedCompat
+    ? summaries.join(' / ')
+    : (apiPart.compatibility_text || parsedVehicle);
 
   return {
     id: apiPart.id,
@@ -158,8 +160,12 @@ export function mapApiPartToUiPart(apiPart) {
     number: apiPart.part_number ?? '',
     part_number: apiPart.part_number ?? '',
     brand: apiPart.brand ?? '',
-    type: parsedType || 'Universal',
-    vehicle_type: parsedType || 'Universal',
+    part_type: apiPart.part_type ?? '',
+    type: apiPart.part_type || parsedType || 'Universal',
+    vehicle_type: apiPart.part_type || parsedType || 'Universal',
+    compatibility_text: apiPart.compatibility_text ?? '',
+    source: apiPart.source ?? 'manual',
+    source_key: apiPart.source_key ?? null,
     vehicle: vehicleDisplay,
     compatible_vehicle: vehicleDisplay,
     compatibility_verified: hasVerifiedCompat,
@@ -207,11 +213,57 @@ export function getVehicles(options) {
 }
 
 export function getParts(params = {}, options = {}) {
-  const { search, category_id, supplier_id, vehicle_id, status, limit, offset } = params;
+  const {
+    search,
+    brand,
+    part_type,
+    compatibility,
+    source,
+    category_id,
+    supplier_id,
+    vehicle_id,
+    status,
+    limit,
+    offset,
+  } = params;
   return requestJson('/api/parts', {
     ...options,
-    params: { search, category_id, supplier_id, vehicle_id, status, limit, offset },
+    params: {
+      search,
+      brand,
+      part_type,
+      compatibility,
+      source,
+      category_id,
+      supplier_id,
+      vehicle_id,
+      status,
+      limit,
+      offset,
+    },
   });
+}
+
+export function getCatalogBrands(options) {
+  return requestJson('/api/catalog/brands', options);
+}
+
+export function getCatalogCompatibilities(q = '', limit = 25, options = {}) {
+  return requestJson('/api/catalog/compatibilities', {
+    ...options,
+    params: { q, limit },
+  });
+}
+
+export function getCatalogPartNames(q = '', limit = 25, options = {}) {
+  return requestJson('/api/catalog/part-names', {
+    ...options,
+    params: { q, limit },
+  });
+}
+
+export function getInventoryReorder(options) {
+  return requestJson('/api/inventory/reorder', options);
 }
 
 export function getPart(partId, options) {

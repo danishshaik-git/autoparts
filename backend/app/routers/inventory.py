@@ -401,6 +401,105 @@ def inventory_summary(
     )
 
 
+# -- Task V2: GET /api/inventory/reorder (owner-only full reorder list) --
+@router.get("/inventory/reorder")
+def inventory_reorder(
+    db: Session = Depends(get_db),
+    _owner: User = Depends(require_owner),
+):
+    """Return all active parts needing reorder (minimum_stock > 0 and quantity <= minimum_stock)."""
+    reorder_parts = (
+        db.execute(
+            select(Part)
+            .where(
+                and_(
+                    Part.is_active.is_(True),
+                    Part.minimum_stock > 0,
+                    Part.quantity <= Part.minimum_stock,
+                )
+            )
+            .order_by(Part.quantity.asc(), func.lower(Part.part_name).asc(), Part.id.asc())
+        )
+        .scalars()
+        .all()
+    )
+
+    category_ids = {p.category_id for p in reorder_parts}
+    supplier_ids = {p.supplier_id for p in reorder_parts if p.supplier_id is not None}
+    category_map = (
+        {
+            c.id: c.name
+            for c in db.execute(select(Category).where(Category.id.in_(category_ids)))
+            .scalars()
+            .all()
+        }
+        if category_ids
+        else {}
+    )
+    supplier_map = (
+        {
+            s.id: s.name
+            for s in db.execute(select(Supplier).where(Supplier.id.in_(supplier_ids)))
+            .scalars()
+            .all()
+        }
+        if supplier_ids
+        else {}
+    )
+
+    items = []
+    out_of_stock = 0
+    low_stock = 0
+    total_cost = Decimal("0")
+    for part in reorder_parts:
+        if part.quantity == 0:
+            out_of_stock += 1
+        else:
+            low_stock += 1
+        suggested_qty = max(int(part.minimum_stock * 2 - part.quantity), part.minimum_stock)
+        total_cost += Decimal(str(part.purchase_price)) * suggested_qty
+        items.append(
+            PartRead(
+                id=part.id,
+                part_name=part.part_name,
+                part_number=part.part_number,
+                brand=part.brand,
+                part_type=part.part_type,
+                compatibility_text=part.compatibility_text,
+                source=part.source,
+                source_key=part.source_key,
+                category_id=part.category_id,
+                supplier_id=part.supplier_id,
+                supplier_part_number=part.supplier_part_number,
+                stock=PartStock(
+                    quantity=part.quantity,
+                    minimum_stock=part.minimum_stock,
+                    unit=part.unit,
+                    rack_location=part.rack_location,
+                ),
+                purchase_price=float(part.purchase_price),
+                selling_price=float(part.selling_price),
+                notes=part.notes,
+                is_active=part.is_active,
+                created_at=str(part.created_at) if part.created_at else None,
+                updated_at=str(part.updated_at) if part.updated_at else None,
+                category_name=category_map.get(part.category_id),
+                supplier_name=supplier_map.get(part.supplier_id),
+                compatible_vehicle_ids=[],
+                compatible_vehicle_summaries=[],
+                stock_status=get_stock_status(part.quantity, part.minimum_stock),
+            )
+        )
+
+    return {
+        "items": items,
+        "total": len(items),
+        "out_of_stock": out_of_stock,
+        "low_stock": low_stock,
+        "estimated_reorder_cost": float(total_cost.quantize(Decimal("0.01"))),
+    }
+
+
 # -- D1: POST /api/categories --
 @router.post("/categories", response_model=CategoryRead, status_code=201)
 def create_category(
