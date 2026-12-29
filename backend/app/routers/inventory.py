@@ -283,35 +283,39 @@ def inventory_summary(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Get inventory summary statistics."""
-    # Total parts
-    total_parts = db.execute(select(func.count(Part.id))).scalar_one()
+    """Get inventory summary statistics for active parts only."""
+    active_filter = Part.is_active.is_(True)
 
-    # Stock status counts
+    # Total active parts
+    total_parts = db.execute(select(func.count(Part.id)).where(active_filter)).scalar_one()
+
+    # Stock status counts (active parts only)
     available = (
         db.execute(
-            select(func.count(Part.id)).where(Part.quantity > Part.minimum_stock)
+            select(func.count(Part.id)).where(and_(active_filter, Part.quantity > Part.minimum_stock))
         )
         .scalar_one()
     )
     low_stock = (
         db.execute(
             select(func.count(Part.id))
-            .where(and_(Part.quantity > 0, Part.quantity <= Part.minimum_stock))
+            .where(and_(active_filter, Part.quantity > 0, Part.quantity <= Part.minimum_stock))
         )
         .scalar_one()
     )
-    out_of_stock = db.execute(select(func.count(Part.id)).where(Part.quantity == 0)).scalar_one()
+    out_of_stock = db.execute(
+        select(func.count(Part.id)).where(and_(active_filter, Part.quantity == 0))
+    ).scalar_one()
 
     estimated_reorder_cost_value: Optional[float] = None
     if current_user.role == "owner":
         # Estimated reorder cost using the documented formula:
-        # For every part where quantity <= minimum_stock:
+        # For every active part where quantity <= minimum_stock:
         #   suggested_order_quantity = max(minimum_stock * 2 - quantity, minimum_stock)
         #   estimated_reorder_cost += suggested_order_quantity * purchase_price
         estimated_reorder_cost = Decimal("0")
         reorder_parts = db.execute(
-            select(Part).where(Part.quantity <= Part.minimum_stock)
+            select(Part).where(and_(active_filter, Part.quantity <= Part.minimum_stock))
         ).scalars().all()
         for part in reorder_parts:
             suggested_order_quantity = max(
@@ -381,8 +385,12 @@ def update_category(
                 raise HTTPException(status_code=409, detail="Category name already exists")
             category.name = data.name.strip()
 
-        if data.description is not None:
-            category.description = data.description.strip() if data.description else None
+        if "description" in data.model_fields_set:
+            if data.description is None:
+                category.description = None
+            else:
+                trimmed_desc = data.description.strip()
+                category.description = trimmed_desc if trimmed_desc else None
 
         db.commit()
         db.refresh(category)

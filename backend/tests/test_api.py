@@ -319,3 +319,96 @@ def test_duplicate_category_name_and_supplier_gstin_return_409(
         json={"name": "Another Supplier", "gstin": sample_supplier.gstin.lower()},
     )
     assert dup_sup.status_code == 409
+
+
+# 17. Inactive parts are excluded from summary counts and reorder cost (Task L3)
+def test_inactive_parts_excluded_from_summary_and_reorder_cost(owner_client, sample_category):
+    active_low = owner_client.post(
+        "/api/parts",
+        json={
+            "part_name": "Active Low",
+            "part_number": "TST-ACT-LOW",
+            "category_id": sample_category.id,
+            "quantity": 1,
+            "minimum_stock": 3,
+            "purchase_price": "40.00",
+            "selling_price": "80.00",
+            "is_active": True,
+        },
+    )
+    assert active_low.status_code == 201
+
+    inactive_low = owner_client.post(
+        "/api/parts",
+        json={
+            "part_name": "Inactive Low",
+            "part_number": "TST-INACT-LOW",
+            "category_id": sample_category.id,
+            "quantity": 1,
+            "minimum_stock": 5,
+            "purchase_price": "500.00",
+            "selling_price": "700.00",
+            "is_active": False,
+        },
+    )
+    assert inactive_low.status_code == 201
+
+    inactive_out = owner_client.post(
+        "/api/parts",
+        json={
+            "part_name": "Inactive Out",
+            "part_number": "TST-INACT-OUT",
+            "category_id": sample_category.id,
+            "quantity": 0,
+            "minimum_stock": 4,
+            "purchase_price": "250.00",
+            "selling_price": "400.00",
+            "is_active": False,
+        },
+    )
+    assert inactive_out.status_code == 201
+
+    # Only active_low counts: suggested = max(3*2 - 1, 3) = 5 -> 5 * 40.00 = 200.00
+    summary = owner_client.get("/api/inventory/summary").json()
+    assert summary["total_parts"] == 1
+    assert summary["available"] == 0
+    assert summary["low_stock"] == 1
+    assert summary["out_of_stock"] == 0
+    assert Decimal(str(summary["estimated_reorder_cost"])) == Decimal("200.00")
+
+
+# 18. Category description PATCH: omit preserves, null/empty clears, non-empty trims (Task L3)
+def test_category_description_patch_omit_null_empty_nonempty(owner_client):
+    created = owner_client.post(
+        "/api/categories",
+        json={"name": "TEST Desc Cat", "description": "Initial description"},
+    )
+    assert created.status_code == 201
+    cat_id = created.json()["id"]
+
+    # Omit description -> preserved
+    omitted = owner_client.patch(f"/api/categories/{cat_id}", json={"name": "TEST Desc Cat 2"})
+    assert omitted.status_code == 200
+    assert omitted.json()["description"] == "Initial description"
+
+    # Non-empty description -> trimmed and updated
+    updated = owner_client.patch(
+        f"/api/categories/{cat_id}",
+        json={"description": "  Updated desc  "},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["description"] == "Updated desc"
+
+    # Explicit null -> cleared
+    cleared_null = owner_client.patch(f"/api/categories/{cat_id}", json={"description": None})
+    assert cleared_null.status_code == 200
+    assert cleared_null.json()["description"] is None
+
+    # Set again, then clear with whitespace-only string
+    assert (
+        owner_client.patch(f"/api/categories/{cat_id}", json={"description": "Temp"}).status_code
+        == 200
+    )
+    cleared_empty = owner_client.patch(f"/api/categories/{cat_id}", json={"description": "   "})
+    assert cleared_empty.status_code == 200
+    assert cleared_empty.json()["description"] is None
