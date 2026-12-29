@@ -110,7 +110,7 @@ function LoginScreen({ onLogin, noticeMessage }) {
   );
 }
 
-function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPrice = true, apiCategories = [], apiSuppliers = [], suppliersLoaded = false, isSaving = false, onClose, onSave }) {
+function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPrice = true, apiCategories = [], apiSuppliers = [], suppliersLoaded = false, apiVehicles = [], vehiclesLoaded = false, isSaving = false, onClose, onSave }) {
   const [form, setForm] = useState(
     initialPart
       ? {
@@ -121,10 +121,23 @@ function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPri
         }
       : { name: '', number: '', type: 'Bike', brand: '', vehicle: '', category: '', quantity: 0, minimum: 1, rack: '', purchasePrice: 0, sellingPrice: 0, unit: 'piece', supplierName: '', supplierId: '', supplierPartNumber: '' }
   );
+  const [selectedVehicleIds, setSelectedVehicleIds] = useState(() =>
+    Array.isArray(initialPart?.compatible_vehicle_ids)
+      ? [...new Set(initialPart.compatible_vehicle_ids.map(Number).filter(Number.isInteger))]
+      : []
+  );
+  const [vehicleSearch, setVehicleSearch] = useState('');
   const [error, setError] = useState('');
   function update(event) {
     const { name, value } = event.target;
     setForm((current) => ({ ...current, [name]: ['quantity', 'minimum', 'purchasePrice', 'sellingPrice'].includes(name) ? Number(value) : value }));
+  }
+  function toggleVehicleId(rawId) {
+    const id = Number(rawId);
+    if (!Number.isInteger(id)) return;
+    setSelectedVehicleIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+    );
   }
   async function submit(event) {
     event.preventDefault();
@@ -150,6 +163,7 @@ function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPri
         ? buildNotesWithDisplayMeta(initialPart?.notes ?? '', form.type, form.vehicle)
         : (initialPart?.notes?.trim() || null);
       const parsedSupplierId = form.supplierId ? Number(form.supplierId) : null;
+      const uniqueVehicleIds = [...new Set(selectedVehicleIds.map(Number).filter(Number.isInteger))];
       const payload = {
         part_name: form.name.trim(),
         part_number: number,
@@ -163,7 +177,7 @@ function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPri
         rack_location: form.rack.trim() || null,
         selling_price: Number(form.sellingPrice || 0).toFixed(2),
         notes,
-        compatible_vehicle_ids: initialPart ? (initialPart.compatible_vehicle_ids ?? []) : [],
+        compatible_vehicle_ids: uniqueVehicleIds,
       };
       if (canEditBuyPrice) {
         payload.purchase_price = Number(form.purchasePrice || 0).toFixed(2);
@@ -180,6 +194,18 @@ function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPri
   const categoryNames = [...new Set(apiCategories.map((c) => c.name).filter(Boolean))].sort();
   const supplierOptions = [...apiSuppliers].sort((a, b) => String(a.name).localeCompare(String(b.name)));
   const assignedMissing = isApiMode && initialPart?.supplier_id != null && !supplierOptions.some((s) => String(s.id) === String(initialPart.supplier_id));
+  const vehicleOptions = [...apiVehicles].sort((a, b) => formatVehicleOptionLabel(a).localeCompare(formatVehicleOptionLabel(b)));
+  const vehicleMap = new Map(vehicleOptions.map((v) => [Number(v.id), v]));
+  const vehicleTerm = vehicleSearch.trim().toLowerCase();
+  const filteredVehicleOptions = vehicleTerm
+    ? vehicleOptions.filter((v) => {
+        const text = [v.make, v.model, v.variant, v.vehicle_type, VEHICLE_TYPE_LABELS[v.vehicle_type], v.year_from, v.year_to]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return text.includes(vehicleTerm);
+      })
+    : vehicleOptions;
   return <div className="modal-backdrop" onMouseDown={(event) => !isSaving && event.target === event.currentTarget && onClose()}><section className="part-modal" role="dialog" aria-modal="true" aria-labelledby="form-title">
     <div className="modal-heading"><div><span className="eyebrow">INVENTORY RECORD</span><h2 id="form-title">{initialPart ? 'Edit part' : 'Add a part'}</h2></div><button className="icon-button" type="button" disabled={isSaving} onClick={onClose} aria-label="Close form"><X size={19} /></button></div>
     <form onSubmit={submit}><div className="form-grid">
@@ -189,6 +215,69 @@ function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPri
       <label className="field">Part type<select name="type" value={form.type} onChange={update}>{['Bike', 'Scooter', 'Moped', 'Three-Wheeler', 'Universal', 'Scooter (EV)'].map((type) => <option key={type}>{type}</option>)}</select></label>
       <label className="field">Category{isApiMode ? <select name="category" value={form.category} onChange={update}><option value="">Select category…</option>{categoryNames.map((cat) => <option key={cat} value={cat}>{cat}</option>)}</select> : <input name="category" value={form.category} onChange={update} placeholder="e.g. Brakes" />}</label>
       <label className="field span-2">Compatible vehicle{isApiMode ? ' (saved as unverified note)' : ''}<input name="vehicle" value={form.vehicle} onChange={update} placeholder="e.g. Hero Splendor Plus / HF Deluxe" /></label>
+      {isApiMode && (
+        <div className="field span-2">
+          <span>Compatible vehicles</span>
+          {selectedVehicleIds.length > 0 && (
+            <div className="compat-chips" aria-label="Selected compatible vehicles">
+              {selectedVehicleIds.map((id) => {
+                const vehicle = vehicleMap.get(id);
+                const chipLabel = vehicle ? formatVehicleOptionLabel(vehicle) : `Vehicle #${id}`;
+                return (
+                  <span className="compat-chip" key={id}>
+                    <span>{chipLabel}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${chipLabel}`}
+                      disabled={isSaving}
+                      onClick={() => toggleVehicleId(id)}
+                    >
+                      <X size={12} />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+          {vehiclesLoaded && vehicleOptions.length === 0 ? (
+            <small className="field-hint">
+              {canEditBuyPrice ? 'No vehicles yet. Add one from Manage.' : 'No vehicles yet. An owner must add vehicles first.'}
+            </small>
+          ) : vehicleOptions.length > 0 && (
+            <div className="compat-picker">
+              <input
+                type="search"
+                aria-label="Filter compatible vehicles"
+                value={vehicleSearch}
+                onChange={(event) => setVehicleSearch(event.target.value)}
+                disabled={isSaving}
+                placeholder="Filter vehicles by make, model or variant…"
+              />
+              <div className="compat-list" role="group" aria-label="Available vehicles">
+                {filteredVehicleOptions.length === 0 ? (
+                  <small className="compat-empty">No vehicles match your search.</small>
+                ) : (
+                  filteredVehicleOptions.map((vehicle) => {
+                    const id = Number(vehicle.id);
+                    const label = formatVehicleOptionLabel(vehicle);
+                    return (
+                      <label className="compat-option" key={id}>
+                        <input
+                          type="checkbox"
+                          checked={selectedVehicleIds.includes(id)}
+                          disabled={isSaving}
+                          onChange={() => toggleVehicleId(id)}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
       <label className="field">Unit<select name="unit" value={form.unit} onChange={update}>{['piece', 'pair', 'set', 'kit', 'bottle', 'pack', 'roll'].map((unit) => <option key={unit}>{unit}</option>)}</select></label>
       {isApiMode ? (
         <label className="field">
@@ -678,6 +767,36 @@ function formatVehicleYears(vehicle) {
   if (vehicle.year_from != null) return `${vehicle.year_from}–`;
   if (vehicle.year_to != null) return `–${vehicle.year_to}`;
   return '';
+}
+
+function formatVehicleOptionLabel(vehicle) {
+  const title = formatVehicleTitle(vehicle);
+  const years = formatVehicleYears(vehicle);
+  return years ? `${title} (${years})` : title;
+}
+
+function formatCompatibleVehiclesSummary(part, vehicleMap) {
+  const ids = Array.isArray(part.compatible_vehicle_ids) ? part.compatible_vehicle_ids.map(Number).filter(Number.isInteger) : [];
+  if (ids.length === 0) {
+    return { text: part.vehicle, title: part.vehicle, searchText: '' };
+  }
+  const fullLabels = ids.map((id) => {
+    const vehicle = vehicleMap?.get(id);
+    if (vehicle) return formatVehicleOptionLabel(vehicle);
+    return null;
+  }).filter(Boolean);
+  const fallbackSummaries = Array.isArray(part.compatible_vehicle_summaries) ? part.compatible_vehicle_summaries.filter(Boolean) : [];
+  const labels = fullLabels.length > 0 ? fullLabels : fallbackSummaries;
+  if (labels.length === 0) {
+    return { text: part.vehicle, title: part.vehicle, searchText: '' };
+  }
+  const searchText = ids.map((id) => {
+    const v = vehicleMap?.get(id);
+    return v ? [v.make, v.model, v.variant].filter(Boolean).join(' ') : '';
+  }).concat(fallbackSummaries).filter(Boolean).join(' ');
+  const title = labels.join(' / ');
+  const text = labels.length > 2 ? `${labels.slice(0, 2).join(' / ')} +${labels.length - 2} more` : title;
+  return { text, title, searchText };
 }
 
 function parseOptionalYear(raw) {
@@ -1183,6 +1302,8 @@ export default function App() {
   const [apiCategories, setApiCategories] = useState([]);
   const [apiSuppliers, setApiSuppliers] = useState([]);
   const [suppliersLoaded, setSuppliersLoaded] = useState(false);
+  const [apiVehicles, setApiVehicles] = useState([]);
+  const [vehiclesLoaded, setVehiclesLoaded] = useState(false);
   const [apiSummary, setApiSummary] = useState(null);
   const [dataMode, setDataMode] = useState('loading');
   const [query, setQuery] = useState('');
@@ -1209,6 +1330,8 @@ export default function App() {
     setApiCategories([]);
     setApiSuppliers([]);
     setSuppliersLoaded(false);
+    setApiVehicles([]);
+    setVehiclesLoaded(false);
     setApiSummary(null);
     setShowForm(false);
     setShowManageModal(false);
@@ -1239,6 +1362,18 @@ export default function App() {
     }
   }
 
+  async function loadApiVehicles(signal) {
+    try {
+      const loadedVehicles = await getVehicles({ signal });
+      if (signal?.aborted) return;
+      setApiVehicles(Array.isArray(loadedVehicles) ? loadedVehicles : []);
+      setVehiclesLoaded(true);
+    } catch (err) {
+      if (signal?.aborted) return;
+      if (handleApiError(err)) throw err;
+    }
+  }
+
   async function refreshApiData(signal) {
     const [loadedParts, loadedCategories, loadedSummary] = await Promise.all([
       fetchAllApiParts(signal),
@@ -1250,9 +1385,9 @@ export default function App() {
     setApiCategories(Array.isArray(loadedCategories) ? loadedCategories : []);
     setApiSummary(loadedSummary ?? null);
     try {
-      await loadApiSuppliers(signal);
+      await Promise.all([loadApiSuppliers(signal), loadApiVehicles(signal)]);
     } catch {
-      // 401 already handled in loadApiSuppliers
+      // 401 already handled in loaders
     }
   }
 
@@ -1350,13 +1485,17 @@ export default function App() {
       categories,
     };
   }, [isApiMode, apiCategories, parts]);
+  const vehicleMap = useMemo(
+    () => new Map(apiVehicles.map((v) => [Number(v.id), v])),
+    [apiVehicles]
+  );
   const visible = useMemo(() => {
     const term = query.trim().toLowerCase();
-    return parts.filter((part) => (!term || matchesSearch(part, term))
+    return parts.filter((part) => (!term || matchesSearch(part, term, isApiMode ? vehicleMap : null))
       && (filters.type === 'All types' || part.type === filters.type) && (filters.brand === 'All brands' || part.brand === filters.brand)
       && (filters.category === 'All categories' || part.category === filters.category) && (filters.status === 'All statuses' || getPartStatus(part) === filters.status))
       .sort((a, b) => { const x = a[sort.key], y = b[sort.key]; const n = typeof x === 'number' ? x - y : String(x).localeCompare(String(y)); return sort.direction === 'asc' ? n : -n; });
-  }, [parts, query, filters, sort]);
+  }, [parts, query, filters, sort, isApiMode, vehicleMap]);
   async function savePart(partOrPayload) {
     if (isLoading) return;
     if (isApiMode) {
@@ -1445,13 +1584,19 @@ export default function App() {
     if (isLoading) return;
     setEditing(null);
     setShowForm(true);
-    if (isApiMode) loadApiSuppliers().catch(() => {});
+    if (isApiMode) {
+      loadApiSuppliers().catch(() => {});
+      loadApiVehicles().catch(() => {});
+    }
   }
   function openEdit(part) {
     if (isLoading) return;
     setEditing(part);
     setShowForm(true);
-    if (isApiMode) loadApiSuppliers().catch(() => {});
+    if (isApiMode) {
+      loadApiSuppliers().catch(() => {});
+      loadApiVehicles().catch(() => {});
+    }
   }
   function resetDemoData() {
     if (isReadOnly) return;
@@ -1497,13 +1642,13 @@ export default function App() {
         <Filter label="TYPE" value={filters.type} options={['All types', ...options.types]} onChange={(v) => updateFilter('type', v)} /><Filter label="VEHICLE BRAND" value={filters.brand} options={['All brands', ...options.brands]} onChange={(v) => updateFilter('brand', v)} /><Filter label="CATEGORY" value={filters.category} options={['All categories', ...options.categories]} onChange={(v) => updateFilter('category', v)} /><Filter label="STATUS" value={filters.status} options={['All statuses', 'Available', 'Low Stock', 'Out of Stock']} onChange={(v) => updateFilter('status', v)} />
       </div>{hasFilters && <button className="mobile-clear" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }}>Clear filters</button>}</div>
       <div className="table-wrap"><table><thead><tr><th><button onClick={() => toggleSort('name')}>PART <ArrowUpDown size={12} /></button></th><th><button onClick={() => toggleSort('number')}>PART NUMBER <ArrowUpDown size={12} /></button></th><th>COMPATIBLE VEHICLE</th><th>CATEGORY</th><th>UNIT</th><th className="align-right"><button onClick={() => toggleSort('quantity')}>QTY / MIN <ArrowUpDown size={12} /></button></th><th>RACK</th><th className="align-right">PRICES</th><th>STATUS</th><th aria-label="Actions" /></tr></thead><tbody>
-        {visible.map((part) => { const status = getPartStatus(part); return <tr key={part.number}>
-          <td><div className="part-name">{part.name}</div><div className="part-subline">{part.brand} <span>·</span> {part.type}</div>{isApiMode && (part.supplier_name || part.supplier_part_number) && <div className="part-supplier">{[part.supplier_name, part.supplier_part_number && `Sup. #: ${part.supplier_part_number}`].filter(Boolean).join(' · ')}</div>}</td><td><code>{part.number}</code></td><td className="vehicle-cell" title={part.vehicle}>{part.vehicle}</td><td><span className="category-label">{part.category}</span></td><td>{part.unit}</td><td className="align-right"><div className={`quantity ${status === 'Out of Stock' ? 'quantity-empty' : ''}`}>{part.quantity}<span> / {part.minimum}</span></div></td><td><span className="rack-label">{part.rack || '—'}</span></td><td className="align-right price-cell"><div className="price-stack">{canSeeBuyPrices && part.purchasePrice !== null && <span><small>Buy</small> ₹{formatRupees(part.purchasePrice)}</span>}<span><small>Sell</small> ₹{formatRupees(part.sellingPrice)}</span></div></td><td><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td><td><PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isLoading || adjustingId === part.id || deletingId === part.id} editDisabled={isLoading || adjustingId === part.id || deletingId === part.id} deleteDisabled={isLoading || adjustingId === part.id || deletingId === part.id} showDelete={isOwnerRole} /></td>
+        {visible.map((part) => { const status = getPartStatus(part); const compat = isApiMode ? formatCompatibleVehiclesSummary(part, vehicleMap) : { text: part.vehicle, title: part.vehicle }; return <tr key={part.number}>
+          <td><div className="part-name">{part.name}</div><div className="part-subline">{part.brand} <span>·</span> {part.type}</div>{isApiMode && (part.supplier_name || part.supplier_part_number) && <div className="part-supplier">{[part.supplier_name, part.supplier_part_number && `Sup. #: ${part.supplier_part_number}`].filter(Boolean).join(' · ')}</div>}</td><td><code>{part.number}</code></td><td className="vehicle-cell" title={compat.title}>{compat.text}</td><td><span className="category-label">{part.category}</span></td><td>{part.unit}</td><td className="align-right"><div className={`quantity ${status === 'Out of Stock' ? 'quantity-empty' : ''}`}>{part.quantity}<span> / {part.minimum}</span></div></td><td><span className="rack-label">{part.rack || '—'}</span></td><td className="align-right price-cell"><div className="price-stack">{canSeeBuyPrices && part.purchasePrice !== null && <span><small>Buy</small> ₹{formatRupees(part.purchasePrice)}</span>}<span><small>Sell</small> ₹{formatRupees(part.sellingPrice)}</span></div></td><td><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td><td><PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isLoading || adjustingId === part.id || deletingId === part.id} editDisabled={isLoading || adjustingId === part.id || deletingId === part.id} deleteDisabled={isLoading || adjustingId === part.id || deletingId === part.id} showDelete={isOwnerRole} /></td>
         </tr>; })}
       </tbody></table>{isLoading ? <div className="empty-state"><strong>Loading inventory from database…</strong><span>Checking backend connection.</span></div> : visible.length === 0 && <div className="empty-state"><Search size={22} /><strong>No matching parts</strong><span>Try a different search or clear the selected filters.</span></div>}</div>
-      <div className="mobile-catalog">{visible.map((part) => { const status = getPartStatus(part); const metadata = [...new Set([part.brand, part.type, part.category].filter(Boolean))]; return <article className="mobile-part" key={part.number}>
+      <div className="mobile-catalog">{visible.map((part) => { const status = getPartStatus(part); const compat = isApiMode ? formatCompatibleVehiclesSummary(part, vehicleMap) : { text: part.vehicle, title: part.vehicle }; const metadata = [...new Set([part.brand, part.type, part.category].filter(Boolean))]; return <article className="mobile-part" key={part.number}>
         <div className="mobile-part-head"><div><div className="part-name">{part.name}</div><code>{part.number}</code></div><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></div>
-        <p className="mobile-vehicle">{part.vehicle}</p><div className="mobile-part-meta">{metadata.join(' · ')}</div>
+        <p className="mobile-vehicle" title={compat.title}>{compat.text}</p><div className="mobile-part-meta">{metadata.join(' · ')}</div>
         {isApiMode && (part.supplier_name || part.supplier_part_number) && <div className="part-supplier">{[part.supplier_name, part.supplier_part_number && `Sup. #: ${part.supplier_part_number}`].filter(Boolean).join(' · ')}</div>}
         <div className="mobile-part-grid"><span>STOCK<b>{formatQuantity(part)}</b></span><span>RACK<b>{part.rack || '—'}</b></span>{canSeeBuyPrices && part.purchasePrice !== null && <span>BUY<b>₹{formatRupees(part.purchasePrice)}</b></span>}<span>SELL<b>₹{formatRupees(part.sellingPrice)}</b></span></div>
         <PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isLoading || adjustingId === part.id || deletingId === part.id} editDisabled={isLoading || adjustingId === part.id || deletingId === part.id} deleteDisabled={isLoading || adjustingId === part.id || deletingId === part.id} showDelete={isOwnerRole} />
@@ -1511,16 +1656,19 @@ export default function App() {
       <footer className="table-footer"><span>Showing <strong>{visible.length}</strong> of <strong>{parts.length}</strong> parts</span><span>Stock status updates automatically from quantity and minimum</span></footer>
     </section>
     <footer className="app-footer"><span>GALAXY AUTOPARTS <span className="footer-dot">·</span> SAMPLE CATALOG</span><span>Reference prices only. Confirm supplier rates before purchase.</span></footer>
-    {showForm && <PartForm initialPart={editing} existingParts={parts} isApiMode={isApiMode} canEditBuyPrice={isOwnerRole} apiCategories={apiCategories} apiSuppliers={apiSuppliers} suppliersLoaded={suppliersLoaded} isSaving={isSaving} onClose={closeForm} onSave={savePart} />}
+    {showForm && <PartForm initialPart={editing} existingParts={parts} isApiMode={isApiMode} canEditBuyPrice={isOwnerRole} apiCategories={apiCategories} apiSuppliers={apiSuppliers} suppliersLoaded={suppliersLoaded} apiVehicles={apiVehicles} vehiclesLoaded={vehiclesLoaded} isSaving={isSaving} onClose={closeForm} onSave={savePart} />}
     {showManageModal && isApiMode && currentUser?.role === 'owner' && <ManageModal onClose={closeManageModal} onAuthError={handleApiError} />}
     {showInstallHelp && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowInstallHelp(false)}><section className="part-modal install-modal" role="dialog" aria-modal="true" aria-labelledby="install-title"><div className="modal-heading"><div><span className="eyebrow">GALAXY AUTOPARTS</span><h2 id="install-title">Install on your device</h2></div><button className="icon-button" onClick={() => setShowInstallHelp(false)} aria-label="Close install help"><X size={19} /></button></div><p><strong>iPhone or iPad:</strong> open this page in Safari, tap Share, then choose Add to Home Screen.</p><p><strong>Android:</strong> open this page in Chrome and choose Install app from the browser menu.</p><p><strong>Computer:</strong> use the install icon in your browser’s address bar when available.</p><div className="modal-actions"><button className="button button-primary" onClick={() => setShowInstallHelp(false)}>Done</button></div></section></div>}
   </main>;
 }
 
-function matchesSearch(part, term) {
+function matchesSearch(part, term, vehicleMap = null) {
   const cleanTerm = term.trim().toLowerCase();
   if (!cleanTerm) return true;
-  const searchable = [part.name, part.number, part.brand, part.vehicle, part.category, part.type, part.unit, part.notes, part.supplier_name, part.supplier_part_number]
+  const compatSearch = vehicleMap && Array.isArray(part.compatible_vehicle_ids)
+    ? formatCompatibleVehiclesSummary(part, vehicleMap).searchText
+    : (Array.isArray(part.compatible_vehicle_summaries) ? part.compatible_vehicle_summaries.join(' ') : '');
+  const searchable = [part.name, part.number, part.brand, part.vehicle, compatSearch, part.category, part.type, part.unit, part.notes, part.supplier_name, part.supplier_part_number]
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
