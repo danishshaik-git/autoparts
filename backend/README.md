@@ -475,6 +475,7 @@ One Docker web service serves both the built frontend (`dist/`) and the FastAPI 
 - `BOOTSTRAP_OWNER_USERNAME` — initial owner username (used only when `users` table is empty).
 - `BOOTSTRAP_OWNER_PASSWORD` — initial owner password (min 8 chars; never logged).
 - `BOOTSTRAP_CATALOG_ONLY` — set `true` once for initial catalog-only seed (zero stock/prices, blank supplier/rack), then set back to `false`.
+- `BOOTSTRAP_LARGE_CATALOG` — set exact `true` (case-insensitive) **once** to run the idempotent large Indian bike-parts catalog import on startup; default/absent/`false` skips it.
 - `VITE_ALLOW_OFFLINE_DEMO` — leave **unset / false** at build time so unreachable API shows **Server unavailable** instead of sample buy prices.
 
 ### Remaining manual Render steps
@@ -483,6 +484,16 @@ One Docker web service serves both the built frontend (`dist/`) and the FastAPI 
 3. Confirm deploy passes `/health`, log in as owner, and verify the catalog summary (`0` available / `0` low / all out of stock / `₹0` reorder cost when catalog-only bootstrap was enabled).
 4. **Immediately after first successful login/verify:** remove `BOOTSTRAP_OWNER_PASSWORD` from Render env vars and set `BOOTSTRAP_CATALOG_ONLY=false` (or remove it), then redeploy/restart.
 5. Smoke-test staff price masking, editing/stocking a part, and mobile layout on a phone.
+
+### One-time production rollout for large catalog (no Shell required)
+1. Push the code first (with `BOOTSTRAP_LARGE_CATALOG` unset or `false`). Wait for Render to go **Live** and confirm production still shows **111** parts and login works normally.
+2. In Render dashboard env vars, set `BOOTSTRAP_LARGE_CATALOG=true` and redeploy. Wait for the deploy to finish and become **Live** (if import fails, startup fails loudly without logging secrets).
+3. Verify in the app:
+   - Total Parts expected: **107,980** (`107,869` catalog rows + `111` old unmatched parts; note any difference if extra parts were manually added).
+   - Search `Bajaj`, compatibility `Platina`, and `break` — confirm results, dropdowns, and cleaned names/numbers work.
+   - Open **Reorder list** as owner — confirm zero-minimum catalog rows are excluded.
+4. **Immediately after verifying:** set `BOOTSTRAP_LARGE_CATALOG=false` (or delete the env var) and redeploy so normal startups stay fast.
+5. **Warning:** Render Free web services sleep after inactivity and Free PostgreSQL expires after 30 days. Upgrade to paid plans with automated backups before relying on real shop stock.
 
 ## Large Indian Bike-Parts Catalog Backend (Task V1)
 

@@ -41,6 +41,9 @@ services:
         sync: false
       - key: BOOTSTRAP_CATALOG_ONLY
         value: "false"
+      # One-time large Indian bike-parts catalog import (exact "true" enables; set back to "false" after verify).
+      - key: BOOTSTRAP_LARGE_CATALOG
+        value: "false"
 
 databases:
   - name: galaxy-autoparts-db
