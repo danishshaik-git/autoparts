@@ -373,3 +373,32 @@ cd backend
 .venv/bin/alembic current
 ```
 Then confirm total parts, available / low-stock / out-of-stock counts, and estimated reorder cost in the app or via `GET /api/inventory/summary`.
+
+## Automated Backend Tests (Task K1)
+
+> **Warning:** Tests must **never** run against `galaxy_autoparts_dev`. `backend/tests/conftest.py` fails loudly if the resolved database name is `galaxy_autoparts_dev` or does not contain `test`.
+
+### Install dev test dependencies
+```sh
+backend/.venv/bin/pip install -r backend/requirements-dev.txt
+```
+
+### Ensure the disposable test database exists
+```sh
+createdb -h /tmp galaxy_autoparts_test
+```
+
+### Run tests from the project root
+```sh
+backend/.venv/bin/pytest backend/tests -v
+```
+To use a different disposable PostgreSQL database, set `TEST_DATABASE_URL` (its name must contain `test`).
+
+### Covered areas
+- Public `GET /health` and `401` protection on unauthenticated `/api/*` routes.
+- Owner/staff login, `/api/auth/me`, and generic `401` error on wrong password or unknown user.
+- Staff masking of `purchase_price` (list/detail) and `estimated_reorder_cost` (summary).
+- Staff `403` enforcement on master-data writes, part deletion, and submitting `purchase_price`.
+- Stock movement sign rules (`stock_in`/`return` positive, `sale`/`damage` negative, `adjustment` nonzero) and oversell `409` rollback protection.
+- Inventory summary status counts (including quantity `0`) and reorder cost formula.
+- Conflict (`409`) protection for deleting referenced categories/suppliers/vehicles/parts and duplicate part numbers, category names, and supplier GSTINs.
