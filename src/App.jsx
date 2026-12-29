@@ -110,8 +110,17 @@ function LoginScreen({ onLogin, noticeMessage }) {
   );
 }
 
-function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPrice = true, apiCategories = [], isSaving = false, onClose, onSave }) {
-  const [form, setForm] = useState(initialPart ? { ...initialPart, purchasePrice: initialPart.purchasePrice ?? 0 } : { name: '', number: '', type: 'Bike', brand: '', vehicle: '', category: '', quantity: 0, minimum: 1, rack: '', purchasePrice: 0, sellingPrice: 0, unit: 'piece', supplierName: '' });
+function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPrice = true, apiCategories = [], apiSuppliers = [], suppliersLoaded = false, isSaving = false, onClose, onSave }) {
+  const [form, setForm] = useState(
+    initialPart
+      ? {
+          ...initialPart,
+          purchasePrice: initialPart.purchasePrice ?? 0,
+          supplierId: initialPart.supplier_id != null ? String(initialPart.supplier_id) : '',
+          supplierPartNumber: initialPart.supplier_part_number ?? '',
+        }
+      : { name: '', number: '', type: 'Bike', brand: '', vehicle: '', category: '', quantity: 0, minimum: 1, rack: '', purchasePrice: 0, sellingPrice: 0, unit: 'piece', supplierName: '', supplierId: '', supplierPartNumber: '' }
+  );
   const [error, setError] = useState('');
   function update(event) {
     const { name, value } = event.target;
@@ -140,12 +149,14 @@ function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPri
       const notes = preserveNotesMeta
         ? buildNotesWithDisplayMeta(initialPart?.notes ?? '', form.type, form.vehicle)
         : (initialPart?.notes?.trim() || null);
+      const parsedSupplierId = form.supplierId ? Number(form.supplierId) : null;
       const payload = {
         part_name: form.name.trim(),
         part_number: number,
         brand: form.brand.trim() || null,
         category_id: matchedCategory.id,
-        supplier_id: initialPart ? (initialPart.supplier_id ?? null) : null,
+        supplier_id: Number.isInteger(parsedSupplierId) ? parsedSupplierId : null,
+        supplier_part_number: form.supplierPartNumber.trim() || null,
         quantity: Math.max(0, Math.trunc(Number(form.quantity) || 0)),
         minimum_stock: Math.max(0, Math.trunc(Number(form.minimum) || 0)),
         unit: form.unit || 'piece',
@@ -160,13 +171,15 @@ function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPri
       try {
         await onSave(payload);
       } catch (err) {
-        setError(err?.message || 'Could not save part to database.');
+        setError(formatApiErrorDetail(err, 'Could not save part to database.'));
       }
       return;
     }
     await onSave(normalizePart({ ...form, id: initialPart?.id ?? crypto.randomUUID(), name: form.name.trim(), number, vehicle: form.vehicle.trim(), category: form.category.trim(), brand: form.brand.trim() || 'Universal' }));
   }
   const categoryNames = [...new Set(apiCategories.map((c) => c.name).filter(Boolean))].sort();
+  const supplierOptions = [...apiSuppliers].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  const assignedMissing = isApiMode && initialPart?.supplier_id != null && !supplierOptions.some((s) => String(s.id) === String(initialPart.supplier_id));
   return <div className="modal-backdrop" onMouseDown={(event) => !isSaving && event.target === event.currentTarget && onClose()}><section className="part-modal" role="dialog" aria-modal="true" aria-labelledby="form-title">
     <div className="modal-heading"><div><span className="eyebrow">INVENTORY RECORD</span><h2 id="form-title">{initialPart ? 'Edit part' : 'Add a part'}</h2></div><button className="icon-button" type="button" disabled={isSaving} onClick={onClose} aria-label="Close form"><X size={19} /></button></div>
     <form onSubmit={submit}><div className="form-grid">
@@ -177,7 +190,33 @@ function PartForm({ initialPart, existingParts, isApiMode = false, canEditBuyPri
       <label className="field">Category{isApiMode ? <select name="category" value={form.category} onChange={update}><option value="">Select category…</option>{categoryNames.map((cat) => <option key={cat} value={cat}>{cat}</option>)}</select> : <input name="category" value={form.category} onChange={update} placeholder="e.g. Brakes" />}</label>
       <label className="field span-2">Compatible vehicle{isApiMode ? ' (saved as unverified note)' : ''}<input name="vehicle" value={form.vehicle} onChange={update} placeholder="e.g. Hero Splendor Plus / HF Deluxe" /></label>
       <label className="field">Unit<select name="unit" value={form.unit} onChange={update}>{['piece', 'pair', 'set', 'kit', 'bottle', 'pack', 'roll'].map((unit) => <option key={unit}>{unit}</option>)}</select></label>
-      <label className="field">Supplier<input name="supplierName" value={form.supplierName} onChange={update} disabled={isApiMode} placeholder={isApiMode ? 'Linked via supplier ID (coming later)' : 'Optional'} /></label>
+      {isApiMode ? (
+        <label className="field">
+          Supplier
+          <select name="supplierId" value={form.supplierId} onChange={update}>
+            <option value="">No supplier</option>
+            {assignedMissing && <option value={String(initialPart.supplier_id)}>{initialPart.supplier_name || `Supplier #${initialPart.supplier_id}`}</option>}
+            {supplierOptions.map((supplier) => (
+              <option key={supplier.id} value={String(supplier.id)}>
+                {supplier.name}{supplier.is_active === false ? ' (inactive)' : ''}
+              </option>
+            ))}
+          </select>
+          {suppliersLoaded && supplierOptions.length === 0 && (
+            <small className="field-hint">
+              {canEditBuyPrice ? 'No suppliers yet. Add one from Manage.' : 'No suppliers yet. An owner must add suppliers first.'}
+            </small>
+          )}
+        </label>
+      ) : (
+        <label className="field">Supplier<input name="supplierName" value={form.supplierName} onChange={update} placeholder="Optional" /></label>
+      )}
+      {isApiMode && (
+        <label className="field span-2">
+          Supplier part number
+          <input name="supplierPartNumber" maxLength={100} value={form.supplierPartNumber} onChange={update} placeholder="Optional supplier reference number" />
+        </label>
+      )}
       <label className="field">Quantity<input type="number" min="0" step="1" name="quantity" value={form.quantity} onChange={update} /></label>
       <label className="field">Minimum stock<input type="number" min="0" step="1" name="minimum" value={form.minimum} onChange={update} /></label>
       <label className="field">Rack location<input name="rack" value={form.rack} onChange={update} placeholder="e.g. A1" /></label>
@@ -1142,6 +1181,8 @@ export default function App() {
   const [localParts, setLocalParts] = useState(readParts);
   const [apiParts, setApiParts] = useState([]);
   const [apiCategories, setApiCategories] = useState([]);
+  const [apiSuppliers, setApiSuppliers] = useState([]);
+  const [suppliersLoaded, setSuppliersLoaded] = useState(false);
   const [apiSummary, setApiSummary] = useState(null);
   const [dataMode, setDataMode] = useState('loading');
   const [query, setQuery] = useState('');
@@ -1166,6 +1207,8 @@ export default function App() {
     setCurrentUser(null);
     setApiParts([]);
     setApiCategories([]);
+    setApiSuppliers([]);
+    setSuppliersLoaded(false);
     setApiSummary(null);
     setShowForm(false);
     setShowManageModal(false);
@@ -1184,6 +1227,18 @@ export default function App() {
     return false;
   }
 
+  async function loadApiSuppliers(signal) {
+    try {
+      const loadedSuppliers = await getSuppliers({ signal });
+      if (signal?.aborted) return;
+      setApiSuppliers(Array.isArray(loadedSuppliers) ? loadedSuppliers : []);
+      setSuppliersLoaded(true);
+    } catch (err) {
+      if (signal?.aborted) return;
+      if (handleApiError(err)) throw err;
+    }
+  }
+
   async function refreshApiData(signal) {
     const [loadedParts, loadedCategories, loadedSummary] = await Promise.all([
       fetchAllApiParts(signal),
@@ -1194,6 +1249,11 @@ export default function App() {
     setApiParts(loadedParts);
     setApiCategories(Array.isArray(loadedCategories) ? loadedCategories : []);
     setApiSummary(loadedSummary ?? null);
+    try {
+      await loadApiSuppliers(signal);
+    } catch {
+      // 401 already handled in loadApiSuppliers
+    }
   }
 
   useEffect(() => {
@@ -1381,7 +1441,18 @@ export default function App() {
     }
     setLocalParts((current) => current.filter((item) => item.number !== part.number));
   }
-  function openEdit(part) { if (isLoading) return; setEditing(part); setShowForm(true); }
+  function openAdd() {
+    if (isLoading) return;
+    setEditing(null);
+    setShowForm(true);
+    if (isApiMode) loadApiSuppliers().catch(() => {});
+  }
+  function openEdit(part) {
+    if (isLoading) return;
+    setEditing(part);
+    setShowForm(true);
+    if (isApiMode) loadApiSuppliers().catch(() => {});
+  }
   function resetDemoData() {
     if (isReadOnly) return;
     if (window.confirm('Replace this saved inventory with the latest 111-part sample catalog? Your current inventory changes will be lost.')) {
@@ -1399,7 +1470,12 @@ export default function App() {
   function updateFilter(key, value) { setFilters((current) => ({ ...current, [key]: value })); }
   function toggleSort(key) { setSort((current) => ({ key, direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc' })); }
   function closeForm() { setShowForm(false); setEditing(null); }
-  function closeManageModal() { setShowManageModal(false); }
+  function closeManageModal() {
+    setShowManageModal(false);
+    if (isApiMode) {
+      refreshApiData().catch((err) => handleApiError(err));
+    }
+  }
   const hasFilters = query !== '' || Object.values(filters).some((value) => !value.startsWith('All '));
   const activeFilterCount = Object.values(filters).filter((value) => !value.startsWith('All ')).length;
 
@@ -1408,7 +1484,7 @@ export default function App() {
     return <LoginScreen onLogin={handleLogin} noticeMessage={loginMessage} />;
   }
   return <main className="app-shell">
-    <header className="topbar"><a className="brand-mark" href="#top" aria-label="Galaxy AutoParts home"><Orbit size={21} /></a><div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div><div className="topbar-right"><div className="status-indicators"><span className={`api-indicator api-${apiStatus}`} role="status" aria-live="polite" title={`Backend API: ${apiStatus}`}><span /> API {apiStatus}</span><span className={`saved-indicator mode-${dataMode}`}><span /> {modeLabel}</span>{isApiMode && currentUser && <span className="user-pill" title={`Signed in as ${currentUser.username} (${currentUser.role})`}><UserRound size={13} /> {currentUser.username} <small>{currentUser.role}</small></span>}</div><div className="header-actions">{isApiMode && currentUser?.role === 'owner' && <button className="button button-outline" type="button" title="Manage master data" aria-label="Manage master data" onClick={() => setShowManageModal(true)}><Orbit size={15} /><span className="action-label">Manage</span></button>}{isApiMode && <button className="button button-outline" type="button" title="Logout" aria-label="Logout" onClick={handleLogout}><LogOut size={15} /><span className="action-label">Logout</span></button>}<button className="button button-outline" title="Install app" aria-label="Install app" onClick={installApp}><Smartphone size={15} /><span className="action-label">Install</span></button><details className="settings-menu"><summary title="Settings" aria-label="Settings"><Settings2 size={16} /></summary>{isOwnerRole && <label className="settings-option"><input type="checkbox" checked={hideBuyPrices} onChange={(event) => setHideBuyPrices(event.target.checked)} /><Eye size={14} /> Hide buy prices</label>}<button type="button" disabled={isReadOnly} title={isReadOnly ? 'Reset is disabled in database mode' : undefined} onClick={(event) => { event.currentTarget.closest('details').open = false; resetDemoData(); }}><RotateCcw size={14} /> Reset demo data</button></details><button className="button button-primary add-button" disabled={isLoading} title={isLoading ? 'Checking database…' : undefined} onClick={() => setShowForm(true)}><Plus size={17} /><span className="action-label">Add part</span></button></div></div></header>
+    <header className="topbar"><a className="brand-mark" href="#top" aria-label="Galaxy AutoParts home"><Orbit size={21} /></a><div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div><div className="topbar-right"><div className="status-indicators"><span className={`api-indicator api-${apiStatus}`} role="status" aria-live="polite" title={`Backend API: ${apiStatus}`}><span /> API {apiStatus}</span><span className={`saved-indicator mode-${dataMode}`}><span /> {modeLabel}</span>{isApiMode && currentUser && <span className="user-pill" title={`Signed in as ${currentUser.username} (${currentUser.role})`}><UserRound size={13} /> {currentUser.username} <small>{currentUser.role}</small></span>}</div><div className="header-actions">{isApiMode && currentUser?.role === 'owner' && <button className="button button-outline" type="button" title="Manage master data" aria-label="Manage master data" onClick={() => setShowManageModal(true)}><Orbit size={15} /><span className="action-label">Manage</span></button>}{isApiMode && <button className="button button-outline" type="button" title="Logout" aria-label="Logout" onClick={handleLogout}><LogOut size={15} /><span className="action-label">Logout</span></button>}<button className="button button-outline" title="Install app" aria-label="Install app" onClick={installApp}><Smartphone size={15} /><span className="action-label">Install</span></button><details className="settings-menu"><summary title="Settings" aria-label="Settings"><Settings2 size={16} /></summary>{isOwnerRole && <label className="settings-option"><input type="checkbox" checked={hideBuyPrices} onChange={(event) => setHideBuyPrices(event.target.checked)} /><Eye size={14} /> Hide buy prices</label>}<button type="button" disabled={isReadOnly} title={isReadOnly ? 'Reset is disabled in database mode' : undefined} onClick={(event) => { event.currentTarget.closest('details').open = false; resetDemoData(); }}><RotateCcw size={14} /> Reset demo data</button></details><button className="button button-primary add-button" disabled={isLoading} title={isLoading ? 'Checking database…' : undefined} onClick={openAdd}><Plus size={17} /><span className="action-label">Add part</span></button></div></div></header>
     <section className="page-heading" id="top"><div className="heading-copy"><span className="eyebrow"><Bike size={14} /> GALAXY AUTOPARTS SHOP</span><h1>Inventory</h1><p>Know what’s on the shelf, what needs a reorder, and where every part lives.</p></div>{isOwnerRole ? <div className="heading-meta"><span>EST. REORDER COST</span><strong>{isLoading ? '—' : `₹${formatRupees(estimatedReorderCost)}`} <small>to restock</small></strong></div> : <div className="heading-meta"><span>ACCESS LEVEL</span><strong>Staff <small>sell prices only</small></strong></div>}</section>
     <section className="summary-grid" aria-label="Inventory summary">
       <SummaryCard title="Total parts" value={isLoading ? '—' : summary.total} note="Across all categories" tone="tone-neutral" icon={Boxes} /><SummaryCard title="Available" value={isLoading ? '—' : summary.Available} note="Above minimum stock" tone="tone-green" icon={CircleCheck} /><SummaryCard title="Low stock" value={isLoading ? '—' : summary['Low Stock']} note="Reorder recommended" tone="tone-amber" icon={CircleAlert} /><SummaryCard title="Out of stock" value={isLoading ? '—' : summary['Out of Stock']} note="Needs replenishment" tone="tone-red" icon={CircleOff} />
@@ -1422,19 +1498,20 @@ export default function App() {
       </div>{hasFilters && <button className="mobile-clear" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }}>Clear filters</button>}</div>
       <div className="table-wrap"><table><thead><tr><th><button onClick={() => toggleSort('name')}>PART <ArrowUpDown size={12} /></button></th><th><button onClick={() => toggleSort('number')}>PART NUMBER <ArrowUpDown size={12} /></button></th><th>COMPATIBLE VEHICLE</th><th>CATEGORY</th><th>UNIT</th><th className="align-right"><button onClick={() => toggleSort('quantity')}>QTY / MIN <ArrowUpDown size={12} /></button></th><th>RACK</th><th className="align-right">PRICES</th><th>STATUS</th><th aria-label="Actions" /></tr></thead><tbody>
         {visible.map((part) => { const status = getPartStatus(part); return <tr key={part.number}>
-          <td><div className="part-name">{part.name}</div><div className="part-subline">{part.brand} <span>·</span> {part.type}</div></td><td><code>{part.number}</code></td><td className="vehicle-cell" title={part.vehicle}>{part.vehicle}</td><td><span className="category-label">{part.category}</span></td><td>{part.unit}</td><td className="align-right"><div className={`quantity ${status === 'Out of Stock' ? 'quantity-empty' : ''}`}>{part.quantity}<span> / {part.minimum}</span></div></td><td><span className="rack-label">{part.rack || '—'}</span></td><td className="align-right price-cell"><div className="price-stack">{canSeeBuyPrices && part.purchasePrice !== null && <span><small>Buy</small> ₹{formatRupees(part.purchasePrice)}</span>}<span><small>Sell</small> ₹{formatRupees(part.sellingPrice)}</span></div></td><td><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td><td><PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isLoading || adjustingId === part.id || deletingId === part.id} editDisabled={isLoading || adjustingId === part.id || deletingId === part.id} deleteDisabled={isLoading || adjustingId === part.id || deletingId === part.id} showDelete={isOwnerRole} /></td>
+          <td><div className="part-name">{part.name}</div><div className="part-subline">{part.brand} <span>·</span> {part.type}</div>{isApiMode && (part.supplier_name || part.supplier_part_number) && <div className="part-supplier">{[part.supplier_name, part.supplier_part_number && `Sup. #: ${part.supplier_part_number}`].filter(Boolean).join(' · ')}</div>}</td><td><code>{part.number}</code></td><td className="vehicle-cell" title={part.vehicle}>{part.vehicle}</td><td><span className="category-label">{part.category}</span></td><td>{part.unit}</td><td className="align-right"><div className={`quantity ${status === 'Out of Stock' ? 'quantity-empty' : ''}`}>{part.quantity}<span> / {part.minimum}</span></div></td><td><span className="rack-label">{part.rack || '—'}</span></td><td className="align-right price-cell"><div className="price-stack">{canSeeBuyPrices && part.purchasePrice !== null && <span><small>Buy</small> ₹{formatRupees(part.purchasePrice)}</span>}<span><small>Sell</small> ₹{formatRupees(part.sellingPrice)}</span></div></td><td><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td><td><PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isLoading || adjustingId === part.id || deletingId === part.id} editDisabled={isLoading || adjustingId === part.id || deletingId === part.id} deleteDisabled={isLoading || adjustingId === part.id || deletingId === part.id} showDelete={isOwnerRole} /></td>
         </tr>; })}
       </tbody></table>{isLoading ? <div className="empty-state"><strong>Loading inventory from database…</strong><span>Checking backend connection.</span></div> : visible.length === 0 && <div className="empty-state"><Search size={22} /><strong>No matching parts</strong><span>Try a different search or clear the selected filters.</span></div>}</div>
       <div className="mobile-catalog">{visible.map((part) => { const status = getPartStatus(part); const metadata = [...new Set([part.brand, part.type, part.category].filter(Boolean))]; return <article className="mobile-part" key={part.number}>
         <div className="mobile-part-head"><div><div className="part-name">{part.name}</div><code>{part.number}</code></div><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></div>
         <p className="mobile-vehicle">{part.vehicle}</p><div className="mobile-part-meta">{metadata.join(' · ')}</div>
+        {isApiMode && (part.supplier_name || part.supplier_part_number) && <div className="part-supplier">{[part.supplier_name, part.supplier_part_number && `Sup. #: ${part.supplier_part_number}`].filter(Boolean).join(' · ')}</div>}
         <div className="mobile-part-grid"><span>STOCK<b>{formatQuantity(part)}</b></span><span>RACK<b>{part.rack || '—'}</b></span>{canSeeBuyPrices && part.purchasePrice !== null && <span>BUY<b>₹{formatRupees(part.purchasePrice)}</b></span>}<span>SELL<b>₹{formatRupees(part.sellingPrice)}</b></span></div>
         <PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isLoading || adjustingId === part.id || deletingId === part.id} editDisabled={isLoading || adjustingId === part.id || deletingId === part.id} deleteDisabled={isLoading || adjustingId === part.id || deletingId === part.id} showDelete={isOwnerRole} />
       </article>; })}</div>
       <footer className="table-footer"><span>Showing <strong>{visible.length}</strong> of <strong>{parts.length}</strong> parts</span><span>Stock status updates automatically from quantity and minimum</span></footer>
     </section>
     <footer className="app-footer"><span>GALAXY AUTOPARTS <span className="footer-dot">·</span> SAMPLE CATALOG</span><span>Reference prices only. Confirm supplier rates before purchase.</span></footer>
-    {showForm && <PartForm initialPart={editing} existingParts={parts} isApiMode={isApiMode} canEditBuyPrice={isOwnerRole} apiCategories={apiCategories} isSaving={isSaving} onClose={closeForm} onSave={savePart} />}
+    {showForm && <PartForm initialPart={editing} existingParts={parts} isApiMode={isApiMode} canEditBuyPrice={isOwnerRole} apiCategories={apiCategories} apiSuppliers={apiSuppliers} suppliersLoaded={suppliersLoaded} isSaving={isSaving} onClose={closeForm} onSave={savePart} />}
     {showManageModal && isApiMode && currentUser?.role === 'owner' && <ManageModal onClose={closeManageModal} onAuthError={handleApiError} />}
     {showInstallHelp && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowInstallHelp(false)}><section className="part-modal install-modal" role="dialog" aria-modal="true" aria-labelledby="install-title"><div className="modal-heading"><div><span className="eyebrow">GALAXY AUTOPARTS</span><h2 id="install-title">Install on your device</h2></div><button className="icon-button" onClick={() => setShowInstallHelp(false)} aria-label="Close install help"><X size={19} /></button></div><p><strong>iPhone or iPad:</strong> open this page in Safari, tap Share, then choose Add to Home Screen.</p><p><strong>Android:</strong> open this page in Chrome and choose Install app from the browser menu.</p><p><strong>Computer:</strong> use the install icon in your browser’s address bar when available.</p><div className="modal-actions"><button className="button button-primary" onClick={() => setShowInstallHelp(false)}>Done</button></div></section></div>}
   </main>;
@@ -1443,7 +1520,7 @@ export default function App() {
 function matchesSearch(part, term) {
   const cleanTerm = term.trim().toLowerCase();
   if (!cleanTerm) return true;
-  const searchable = [part.name, part.number, part.brand, part.vehicle, part.category, part.type, part.unit, part.notes]
+  const searchable = [part.name, part.number, part.brand, part.vehicle, part.category, part.type, part.unit, part.notes, part.supplier_name, part.supplier_part_number]
     .filter(Boolean)
     .join(' ')
     .toLowerCase();
