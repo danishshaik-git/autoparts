@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    text,
     Integer,
     Numeric,
     SmallInteger,
@@ -147,8 +148,12 @@ class Part(Base):
 
     id = Column(BigInteger, Identity(always=False), primary_key=True)
     part_name = Column(Text, nullable=False)
-    part_number = Column(Text, nullable=False)
+    part_number = Column(Text, nullable=True)
     brand = Column(Text, nullable=True)
+    part_type = Column(Text, nullable=True)
+    compatibility_text = Column(Text, nullable=True)
+    source = Column(Text, nullable=False, server_default="manual")
+    source_key = Column(Text, nullable=True)
     category_id = Column(
         BigInteger, ForeignKey("categories.id", ondelete="RESTRICT"), nullable=False
     )
@@ -183,7 +188,15 @@ class Part(Base):
 
     __table_args__ = (
         CheckConstraint("btrim(part_name) <> ''", name="parts_part_name_not_empty_check"),
-        CheckConstraint("btrim(part_number) <> ''", name="parts_part_number_not_empty_check"),
+        CheckConstraint(
+            "part_number IS NULL OR btrim(part_number) <> ''",
+            name="parts_part_number_null_or_not_empty_check",
+        ),
+        CheckConstraint("btrim(source) <> ''", name="parts_source_not_empty_check"),
+        CheckConstraint(
+            "source <> 'manual' OR part_number IS NOT NULL",
+            name="parts_manual_part_number_required_check",
+        ),
         CheckConstraint("quantity >= 0", name="parts_quantity_non_negative_check"),
         CheckConstraint("minimum_stock >= 0", name="parts_minimum_stock_non_negative_check"),
         CheckConstraint(
@@ -196,7 +209,22 @@ class Part(Base):
         CheckConstraint(
             "selling_price >= 0.00", name="parts_selling_price_non_negative_check"
         ),
-        Index("idx_parts_part_number_lower", func.lower(func.btrim(part_number)), unique=True),
+        Index(
+            "idx_parts_manual_part_number_lower",
+            func.lower(func.btrim(part_number)),
+            unique=True,
+            postgresql_where=text("source = 'manual' AND part_number IS NOT NULL"),
+        ),
+        Index(
+            "idx_parts_source_key_unique",
+            source_key,
+            unique=True,
+            postgresql_where=text("source_key IS NOT NULL"),
+        ),
+        Index("idx_parts_part_number_nonuniq_lower", func.lower(func.btrim(part_number))),
+        Index("idx_parts_brand_lower", func.lower(brand)),
+        Index("idx_parts_part_type_lower", func.lower(part_type)),
+        Index("idx_parts_source", source),
         Index("idx_parts_category_id", category_id),
         Index("idx_parts_supplier_id", supplier_id),
         Index("idx_parts_part_name_lower", func.lower(part_name)),

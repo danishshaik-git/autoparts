@@ -204,8 +204,12 @@ class PartRead(BaseModel):
 
     id: int
     part_name: str
-    part_number: str
+    part_number: Optional[str] = None
     brand: Optional[str] = None
+    part_type: Optional[str] = None
+    compatibility_text: Optional[str] = None
+    source: str = "manual"
+    source_key: Optional[str] = None
     category_id: int
     supplier_id: Optional[int] = None
     supplier_part_number: Optional[str] = None
@@ -221,6 +225,11 @@ class PartRead(BaseModel):
     compatible_vehicle_ids: List[int] = []
     compatible_vehicle_summaries: List[str] = []
     stock_status: Literal["available", "low_stock", "out_of_stock"]
+
+
+class CatalogFacetItem(BaseModel):
+    value: str
+    count: int
 
 
 # -- Inventory summary schema --
@@ -294,6 +303,8 @@ class PartCreate(BaseModel):
     part_name: str = Field(..., max_length=255)
     part_number: str = Field(..., max_length=100)
     brand: Optional[str] = Field(None, max_length=100)
+    part_type: Optional[str] = Field(None, max_length=255)
+    compatibility_text: Optional[str] = Field(None, max_length=10000)
     category_id: int
     supplier_id: Optional[int] = None
     supplier_part_number: Optional[str] = Field(None, max_length=100)
@@ -325,7 +336,7 @@ class PartCreate(BaseModel):
             raise ValueError(f"unit must be one of: {', '.join(VALID_PART_UNITS)}")
         return trimmed
 
-    @field_validator("brand", "supplier_part_number", "rack_location", "notes", mode="before")
+    @field_validator("brand", "part_type", "compatibility_text", "supplier_part_number", "rack_location", "notes", mode="before")
     @classmethod
     def normalize_optional_text(cls, v):
         if v is None:
@@ -350,6 +361,8 @@ class PartUpdate(BaseModel):
     part_name: Optional[str] = Field(None, max_length=255)
     part_number: Optional[str] = Field(None, max_length=100)
     brand: Optional[str] = Field(None, max_length=100)
+    part_type: Optional[str] = Field(None, max_length=255)
+    compatibility_text: Optional[str] = Field(None, max_length=10000)
     category_id: Optional[int] = None
     supplier_id: Optional[int] = None
     supplier_part_number: Optional[str] = Field(None, max_length=100)
@@ -392,7 +405,7 @@ class PartUpdate(BaseModel):
             raise ValueError(f"unit must be one of: {', '.join(VALID_PART_UNITS)}")
         return trimmed
 
-    @field_validator("brand", "supplier_part_number", "rack_location", "notes", mode="before")
+    @field_validator("brand", "part_type", "compatibility_text", "supplier_part_number", "rack_location", "notes", mode="before")
     @classmethod
     def normalize_optional_text(cls, v):
         if v is None:

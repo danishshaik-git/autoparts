@@ -10,6 +10,7 @@ from app.database import get_db, engine
 from app.models import Category, Supplier, Vehicle, Part, PartCompatibility, StockMovement, User
 from app.schemas import (
     CategoryRead,
+    CatalogFacetItem,
     SupplierRead,
     VehicleRead,
     PartRead,
@@ -72,7 +73,16 @@ def list_vehicles(db: Session = Depends(get_db)):
 def list_parts(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-    search: Optional[str] = Query(None, description="Search part number or part name"),
+    search: Optional[str] = Query(
+        None,
+        description="Search part number, part name, brand, part type, category, or compatibility text",
+    ),
+    brand: Optional[str] = Query(None, description="Filter by exact brand (case-insensitive)"),
+    part_type: Optional[str] = Query(None, description="Filter by exact part type (case-insensitive)"),
+    compatibility: Optional[str] = Query(
+        None, description="Filter by compatibility text (case-insensitive substring)"
+    ),
+    source: Optional[str] = Query(None, description="Filter by part source"),
     category_id: Optional[int] = Query(None, description="Filter by category ID"),
     supplier_id: Optional[int] = Query(None, description="Filter by supplier ID"),
     vehicle_id: Optional[int] = Query(None, description="Filter by compatible vehicle ID"),
@@ -81,25 +91,41 @@ def list_parts(
     ),
     pagination: PaginationParams = Depends(),
 ):
-    """List parts with search, filters, and pagination."""
-    from app.schemas import PartRead
-
-    # Build the base query
+    """List parts with server-side search, filters, and pagination."""
     query = select(Part)
     count_query = select(func.count()).select_from(Part)
-
-    # Apply filters
     conditions = []
 
-    if search:
-        search_term = f"%{search}%"
+    if search and search.strip():
+        search_term = f"%{search.strip()}%"
         conditions.append(
             or_(
                 func.lower(Part.part_number).like(func.lower(search_term)),
                 func.lower(Part.part_name).like(func.lower(search_term)),
                 func.lower(Part.brand).like(func.lower(search_term)),
+                func.lower(Part.part_type).like(func.lower(search_term)),
+                func.lower(Part.compatibility_text).like(func.lower(search_term)),
+                exists().where(
+                    and_(
+                        Category.id == Part.category_id,
+                        func.lower(Category.name).like(func.lower(search_term)),
+                    )
+                ),
             )
         )
+
+    if brand and brand.strip():
+        conditions.append(func.lower(func.btrim(Part.brand)) == brand.strip().lower())
+
+    if part_type and part_type.strip():
+        conditions.append(func.lower(func.btrim(Part.part_type)) == part_type.strip().lower())
+
+    if compatibility and compatibility.strip():
+        compat_term = f"%{compatibility.strip()}%"
+        conditions.append(func.lower(Part.compatibility_text).like(func.lower(compat_term)))
+
+    if source and source.strip():
+        conditions.append(Part.source == source.strip())
 
     if category_id is not None:
         conditions.append(Part.category_id == category_id)
@@ -118,7 +144,6 @@ def list_parts(
         )
 
     if status is not None:
-        # Apply stock status filter
         if status == "out_of_stock":
             conditions.append(Part.quantity == 0)
         elif status == "low_stock":
@@ -126,80 +151,102 @@ def list_parts(
         elif status == "available":
             conditions.append(Part.quantity > Part.minimum_stock)
 
-    # Apply conditions
     if conditions:
         query = query.where(and_(*conditions))
         count_query = count_query.where(and_(*conditions))
 
-    # Apply pagination
+    query = query.order_by(Part.part_number.asc().nullslast(), Part.id.asc())
     query = query.offset(pagination.offset).limit(pagination.limit)
 
-    # Deterministic ordering
-    query = query.order_by(Part.part_number, Part.id)
-
-    # Execute
     parts = db.execute(query).scalars().all()
     total = db.execute(count_query).scalar_one()
 
-    # Build compatibility summaries for each part
     part_ids = [p.id for p in parts]
-    compatible_vehicles = {}
+    compatible_vehicles: dict[int, list[int]] = {}
+    all_vehicle_ids: set[int] = set()
     if part_ids:
-        vehicle_query = (
-            select(PartCompatibility.part_id, func.array_agg(PartCompatibility.vehicle_id.distinct()))
+        compat_rows = db.execute(
+            select(PartCompatibility.part_id, PartCompatibility.vehicle_id)
             .where(PartCompatibility.part_id.in_(part_ids))
-            .group_by(PartCompatibility.part_id)
-        )
-        vehicle_results = db.execute(vehicle_query).all()
-        compatible_vehicles = {str(r.part_id): list(r[1] or []) for r in vehicle_results}
+            .order_by(PartCompatibility.vehicle_id)
+        ).all()
+        for pid, vid in compat_rows:
+            compatible_vehicles.setdefault(pid, []).append(vid)
+            all_vehicle_ids.add(vid)
 
-    # Build category and supplier names
-    category_map = {
-        c.id: c.name for c in db.execute(select(Category)).scalars().all()
-    }
-    supplier_map = {
-        s.id: s.name for s in db.execute(select(Supplier)).scalars().all()
-    }
+    vehicles_by_id = {}
+    if all_vehicle_ids:
+        vehicles_by_id = {
+            v.id: v
+            for v in db.execute(select(Vehicle).where(Vehicle.id.in_(all_vehicle_ids)))
+            .scalars()
+            .all()
+        }
 
-    # Build response items
+    category_ids = {p.category_id for p in parts}
+    supplier_ids = {p.supplier_id for p in parts if p.supplier_id is not None}
+    category_map = (
+        {
+            c.id: c.name
+            for c in db.execute(select(Category).where(Category.id.in_(category_ids)))
+            .scalars()
+            .all()
+        }
+        if category_ids
+        else {}
+    )
+    supplier_map = (
+        {
+            s.id: s.name
+            for s in db.execute(select(Supplier).where(Supplier.id.in_(supplier_ids)))
+            .scalars()
+            .all()
+        }
+        if supplier_ids
+        else {}
+    )
+
+    include_buy_price = current_user.role == "owner"
     items = []
     for part in parts:
-        comp_vehicle_ids = compatible_vehicles.get(str(part.id), [])
+        comp_vehicle_ids = compatible_vehicles.get(part.id, [])
         comp_summaries = [
-            f"{db.get(Vehicle, vid).make} {db.get(Vehicle, vid).model}"
+            f"{vehicles_by_id[vid].make} {vehicles_by_id[vid].model}"
             for vid in comp_vehicle_ids
-            if db.get(Vehicle, vid) is not None
+            if vid in vehicles_by_id
         ]
-
-        item = PartRead(
-            id=part.id,
-            part_name=part.part_name,
-            part_number=part.part_number,
-            brand=part.brand,
-            category_id=part.category_id,
-            supplier_id=part.supplier_id,
-            supplier_part_number=part.supplier_part_number,
-            stock=PartStock(
-                quantity=part.quantity,
-                minimum_stock=part.minimum_stock,
-                unit=part.unit,
-                rack_location=part.rack_location,
-            ),
-            purchase_price=(
-                float(part.purchase_price) if current_user.role == "owner" else None
-            ),
-            selling_price=float(part.selling_price),
-            notes=part.notes,
-            is_active=part.is_active,
-            created_at=str(part.created_at) if part.created_at else None,
-            updated_at=str(part.updated_at) if part.updated_at else None,
-            category_name=category_map.get(part.category_id),
-            supplier_name=supplier_map.get(part.supplier_id),
-            compatible_vehicle_ids=comp_vehicle_ids,
-            compatible_vehicle_summaries=comp_summaries,
-            stock_status=get_stock_status(part.quantity, part.minimum_stock),
+        items.append(
+            PartRead(
+                id=part.id,
+                part_name=part.part_name,
+                part_number=part.part_number,
+                brand=part.brand,
+                part_type=part.part_type,
+                compatibility_text=part.compatibility_text,
+                source=part.source,
+                source_key=part.source_key,
+                category_id=part.category_id,
+                supplier_id=part.supplier_id,
+                supplier_part_number=part.supplier_part_number,
+                stock=PartStock(
+                    quantity=part.quantity,
+                    minimum_stock=part.minimum_stock,
+                    unit=part.unit,
+                    rack_location=part.rack_location,
+                ),
+                purchase_price=float(part.purchase_price) if include_buy_price else None,
+                selling_price=float(part.selling_price),
+                notes=part.notes,
+                is_active=part.is_active,
+                created_at=str(part.created_at) if part.created_at else None,
+                updated_at=str(part.updated_at) if part.updated_at else None,
+                category_name=category_map.get(part.category_id),
+                supplier_name=supplier_map.get(part.supplier_id),
+                compatible_vehicle_ids=comp_vehicle_ids,
+                compatible_vehicle_summaries=comp_summaries,
+                stock_status=get_stock_status(part.quantity, part.minimum_stock),
+            )
         )
-        items.append(item)
 
     return PaginatedParts(
         items=items,
@@ -208,6 +255,74 @@ def list_parts(
         offset=pagination.offset,
         has_next=(pagination.offset + pagination.limit) < total,
     )
+
+
+# -- Task V1: Catalog autocomplete/facet endpoints --
+@router.get("/catalog/brands", response_model=List[CatalogFacetItem])
+def list_catalog_brands(db: Session = Depends(get_db)):
+    """Return distinct non-blank brands with counts, sorted alphabetically."""
+    rows = db.execute(
+        select(func.btrim(Part.brand).label("val"), func.count(Part.id).label("cnt"))
+        .where(and_(Part.is_active.is_(True), Part.brand.is_not(None), func.btrim(Part.brand) != ""))
+        .group_by(func.btrim(Part.brand))
+        .order_by(func.lower(func.btrim(Part.brand)).asc())
+    ).all()
+    return [CatalogFacetItem(value=val, count=cnt) for val, cnt in rows]
+
+
+@router.get("/catalog/compatibilities", response_model=List[CatalogFacetItem])
+def list_catalog_compatibilities(
+    q: str = Query("", description="Case-insensitive substring filter"),
+    limit: int = Query(25, ge=1, le=100, description="Maximum suggestions to return"),
+    db: Session = Depends(get_db),
+):
+    """Return limited distinct non-blank compatibility values matching q."""
+    conds = [
+        Part.is_active.is_(True),
+        Part.compatibility_text.is_not(None),
+        func.btrim(Part.compatibility_text) != "",
+    ]
+    if q.strip():
+        conds.append(func.lower(Part.compatibility_text).like(func.lower(f"%{q.strip()}%")))
+
+    rows = db.execute(
+        select(
+            func.btrim(Part.compatibility_text).label("val"),
+            func.count(Part.id).label("cnt"),
+        )
+        .where(and_(*conds))
+        .group_by(func.btrim(Part.compatibility_text))
+        .order_by(func.count(Part.id).desc(), func.lower(func.btrim(Part.compatibility_text)).asc())
+        .limit(limit)
+    ).all()
+    return [CatalogFacetItem(value=val, count=cnt) for val, cnt in rows]
+
+
+@router.get("/catalog/part-names", response_model=List[CatalogFacetItem])
+def list_catalog_part_names(
+    q: str = Query("", description="Case-insensitive substring filter"),
+    limit: int = Query(25, ge=1, le=100, description="Maximum suggestions to return"),
+    db: Session = Depends(get_db),
+):
+    """Return limited distinct non-blank part name suggestions matching q."""
+    conds = [
+        Part.is_active.is_(True),
+        func.btrim(Part.part_name) != "",
+    ]
+    if q.strip():
+        conds.append(func.lower(Part.part_name).like(func.lower(f"%{q.strip()}%")))
+
+    rows = db.execute(
+        select(
+            func.btrim(Part.part_name).label("val"),
+            func.count(Part.id).label("cnt"),
+        )
+        .where(and_(*conds))
+        .group_by(func.btrim(Part.part_name))
+        .order_by(func.count(Part.id).desc(), func.lower(func.btrim(Part.part_name)).asc())
+        .limit(limit)
+    ).all()
+    return [CatalogFacetItem(value=val, count=cnt) for val, cnt in rows]
 
 
 # -- Task C: GET /api/parts/{part_id} --
@@ -221,60 +336,7 @@ def get_part(
     part = db.get(Part, part_id)
     if part is None:
         raise HTTPException(status_code=404, detail="Part not found")
-
-    # Get category and supplier names
-    category_map = {
-        c.id: c.name for c in db.execute(select(Category)).scalars().all()
-    }
-    supplier_map = {
-        s.id: s.name for s in db.execute(select(Supplier)).scalars().all()
-    }
-
-    # Get compatible vehicle IDs
-    comp_result = (
-        db.execute(
-            select(PartCompatibility.vehicle_id)
-            .where(PartCompatibility.part_id == part_id)
-        )
-        .scalars()
-        .all()
-    )
-
-    # Build category/supplier name responses
-    item = PartRead(
-        id=part.id,
-        part_name=part.part_name,
-        part_number=part.part_number,
-        brand=part.brand,
-        category_id=part.category_id,
-        supplier_id=part.supplier_id,
-        supplier_part_number=part.supplier_part_number,
-        stock=PartStock(
-            quantity=part.quantity,
-            minimum_stock=part.minimum_stock,
-            unit=part.unit,
-            rack_location=part.rack_location,
-        ),
-        purchase_price=(
-            float(part.purchase_price) if current_user.role == "owner" else None
-        ),
-        selling_price=float(part.selling_price),
-        notes=part.notes,
-        is_active=part.is_active,
-        created_at=str(part.created_at) if part.created_at else None,
-        updated_at=str(part.updated_at) if part.updated_at else None,
-        category_name=category_map.get(part.category_id),
-        supplier_name=supplier_map.get(part.supplier_id),
-        compatible_vehicle_ids=list(comp_result),
-        compatible_vehicle_summaries=[
-            f"{db.get(Vehicle, vid).make} {db.get(Vehicle, vid).model}"
-            for vid in comp_result
-            if db.get(Vehicle, vid) is not None
-        ],
-        stock_status=get_stock_status(part.quantity, part.minimum_stock),
-    )
-
-    return item
+    return _build_part_read(db, part, include_buy_price=current_user.role == "owner")
 
 
 # -- Task C: GET /api/inventory/summary --
@@ -315,7 +377,13 @@ def inventory_summary(
         #   estimated_reorder_cost += suggested_order_quantity * purchase_price
         estimated_reorder_cost = Decimal("0")
         reorder_parts = db.execute(
-            select(Part).where(and_(active_filter, Part.quantity <= Part.minimum_stock))
+            select(Part).where(
+                and_(
+                    active_filter,
+                    Part.minimum_stock > 0,
+                    Part.quantity <= Part.minimum_stock,
+                )
+            )
         ).scalars().all()
         for part in reorder_parts:
             suggested_order_quantity = max(
@@ -777,6 +845,10 @@ def _build_part_read(db: Session, part: Part, include_buy_price: bool = True) ->
         part_name=part.part_name,
         part_number=part.part_number,
         brand=part.brand,
+        part_type=part.part_type,
+        compatibility_text=part.compatibility_text,
+        source=part.source,
+        source_key=part.source_key,
         category_id=part.category_id,
         supplier_id=part.supplier_id,
         supplier_part_number=part.supplier_part_number,
@@ -824,7 +896,8 @@ def create_part(
 
     existing = db.execute(
         select(Part.id).where(
-            func.lower(func.btrim(Part.part_number)) == data.part_number.lower()
+            Part.source == "manual",
+            func.lower(func.btrim(Part.part_number)) == data.part_number.lower(),
         )
     ).scalar_one_or_none()
     if existing is not None:
@@ -838,6 +911,9 @@ def create_part(
             part_name=data.part_name,
             part_number=data.part_number,
             brand=data.brand,
+            part_type=data.part_type,
+            compatibility_text=data.compatibility_text,
+            source="manual",
             category_id=data.category_id,
             supplier_id=data.supplier_id,
             supplier_part_number=data.supplier_part_number,
@@ -900,9 +976,10 @@ def update_part(
         compatible_vehicle_ids=update_data.get("compatible_vehicle_ids"),
     )
 
-    if "part_number" in update_data:
+    if "part_number" in update_data and part.source == "manual":
         existing = db.execute(
             select(Part.id).where(
+                Part.source == "manual",
                 func.lower(func.btrim(Part.part_number))
                 == update_data["part_number"].lower(),
                 Part.id != part_id,

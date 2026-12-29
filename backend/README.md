@@ -482,4 +482,34 @@ One Docker web service serves both the built frontend (`dist/`) and the FastAPI 
 2. Set `CORS_ALLOWED_ORIGINS` to the exact `https://<service>.onrender.com` URL, plus `BOOTSTRAP_OWNER_USERNAME`, `BOOTSTRAP_OWNER_PASSWORD`, and `BOOTSTRAP_CATALOG_ONLY=true` if you want the zeroed catalog seeded on first boot.
 3. Confirm deploy passes `/health`, log in as owner, and verify the catalog summary (`0` available / `0` low / all out of stock / `₹0` reorder cost when catalog-only bootstrap was enabled).
 4. **Immediately after first successful login/verify:** remove `BOOTSTRAP_OWNER_PASSWORD` from Render env vars and set `BOOTSTRAP_CATALOG_ONLY=false` (or remove it), then redeploy/restart.
-5. Smoke-test staff masking, editing/stocking a part, and mobile layout on a phone.
+5. Smoke-test staff price masking, editing/stocking a part, and mobile layout on a phone.
+
+## Large Indian Bike-Parts Catalog Backend (Task V1)
+
+Prepares PostgreSQL and FastAPI for the 107,869-row Indian bike-parts catalog (`backend/data/indian_bike_parts_catalog.csv.gz`). Imported catalog rows are real `parts` rows included in Total Parts.
+
+### Schema & uniqueness design
+Migration `c7a1f4e82b10` adds:
+- `part_type` (nullable text)
+- `compatibility_text` (nullable text)
+- `source` (text, default `manual`)
+- `source_key` (nullable text, unique when present)
+- `part_number` is now nullable for catalog rows with blank part numbers; manual parts still require a non-blank unique part number via partial unique index `idx_parts_manual_part_number_lower` (`WHERE source = 'manual' AND part_number IS NOT NULL`).
+- Additional B-tree indexes on `lower(brand)`, `lower(part_type)`, `lower(btrim(part_number))`, and `source` (no superuser `pg_trgm` extension required).
+
+### Importer usage
+```sh
+backend/.venv/bin/python backend/scripts/import_catalog.py           # dry-run (default)
+backend/.venv/bin/python backend/scripts/import_catalog.py --apply   # batched write
+```
+Expected headers: `Part Name, Part Number, Brand, Part Type, Category, Compatibility`.
+- Category paths with `>` are trimmed, junk placeholders (`-`, `N/A`, `none`, etc.) removed, and rejoined with ` > ` (empty falls back to `Uncategorized`).
+- Merge order: exact `source_key` → normalized non-blank `part_number` + matching brand or name (single match only) → strong combo `(part_name, brand, compatibility_text)` (single match only). Ambiguous matches are never guessed.
+- Matched updates replace catalog fields only and strictly preserve shop/inventory fields (`quantity`, `minimum_stock`, `purchase_price`, `selling_price`, `rack_location`, `supplier_id`, `supplier_part_number`, stock movements, `is_active`).
+
+### API additions
+- `GET /api/parts` now supports `brand`, `part_type`, `compatibility`, `source`, and `search` across part number, name, brand, part type, category, and compatibility text.
+- `GET /api/catalog/brands` — distinct non-blank brands with counts, sorted.
+- `GET /api/catalog/compatibilities?q=&limit=` — distinct matching compatibility values with counts (default limit 25, max 100).
+- `GET /api/catalog/part-names?q=&limit=` — distinct matching part-name suggestions with counts (default limit 25, max 100).
+- `GET /api/inventory/summary` counts all active parts (including catalog rows) in `total_parts`/`out_of_stock`, while `estimated_reorder_cost` excludes parts with `minimum_stock = 0`.
