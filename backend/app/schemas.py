@@ -263,6 +263,7 @@ class PaginatedParts(BaseModel):
     limit: int
     offset: int
     has_next: bool
+    search_relaxed: bool = False
 
 
 # -- Endpoint response schemas --

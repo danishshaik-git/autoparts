@@ -8,6 +8,12 @@ from decimal import Decimal
 from app.auth import get_current_user, require_owner
 from app.database import get_db, engine
 from app.models import Category, Supplier, Vehicle, Part, PartCompatibility, StockMovement, User
+from app.search import (
+    build_compatibility_filter_condition,
+    build_smart_search_plan,
+    smart_compatibility_suggestions,
+    smart_part_name_suggestions,
+)
 from app.schemas import (
     CategoryRead,
     CatalogFacetItem,
@@ -91,28 +97,8 @@ def list_parts(
     ),
     pagination: PaginationParams = Depends(),
 ):
-    """List parts with server-side search, filters, and pagination."""
-    query = select(Part)
-    count_query = select(func.count()).select_from(Part)
+    """List parts with server-side smart search, filters, and pagination."""
     conditions = []
-
-    if search and search.strip():
-        search_term = f"%{search.strip()}%"
-        conditions.append(
-            or_(
-                func.lower(Part.part_number).like(func.lower(search_term)),
-                func.lower(Part.part_name).like(func.lower(search_term)),
-                func.lower(Part.brand).like(func.lower(search_term)),
-                func.lower(Part.part_type).like(func.lower(search_term)),
-                func.lower(Part.compatibility_text).like(func.lower(search_term)),
-                exists().where(
-                    and_(
-                        Category.id == Part.category_id,
-                        func.lower(Category.name).like(func.lower(search_term)),
-                    )
-                ),
-            )
-        )
 
     if brand and brand.strip():
         conditions.append(func.lower(func.btrim(Part.brand)) == brand.strip().lower())
@@ -121,8 +107,9 @@ def list_parts(
         conditions.append(func.lower(func.btrim(Part.part_type)) == part_type.strip().lower())
 
     if compatibility and compatibility.strip():
-        compat_term = f"%{compatibility.strip()}%"
-        conditions.append(func.lower(Part.compatibility_text).like(func.lower(compat_term)))
+        compat_cond = build_compatibility_filter_condition(db, compatibility)
+        if compat_cond is not None:
+            conditions.append(compat_cond)
 
     if source and source.strip():
         conditions.append(Part.source == source.strip())
@@ -151,15 +138,33 @@ def list_parts(
         elif status == "available":
             conditions.append(Part.quantity > Part.minimum_stock)
 
-    if conditions:
-        query = query.where(and_(*conditions))
-        count_query = count_query.where(and_(*conditions))
+    search_relaxed = False
+    if search and search.strip():
+        ordered_ids, total, search_relaxed, _parsed = build_smart_search_plan(
+            db,
+            search,
+            conditions,
+            limit=pagination.limit,
+            offset=pagination.offset,
+        )
+        if ordered_ids:
+            fetched = db.execute(select(Part).where(Part.id.in_(ordered_ids))).scalars().all()
+            by_id = {p.id: p for p in fetched}
+            parts = [by_id[pid] for pid in ordered_ids if pid in by_id]
+        else:
+            parts = []
+    else:
+        query = select(Part)
+        count_query = select(func.count()).select_from(Part)
+        if conditions:
+            query = query.where(and_(*conditions))
+            count_query = count_query.where(and_(*conditions))
 
-    query = query.order_by(Part.part_number.asc().nullslast(), Part.id.asc())
-    query = query.offset(pagination.offset).limit(pagination.limit)
+        query = query.order_by(Part.part_number.asc().nullslast(), Part.id.asc())
+        query = query.offset(pagination.offset).limit(pagination.limit)
 
-    parts = db.execute(query).scalars().all()
-    total = db.execute(count_query).scalar_one()
+        parts = db.execute(query).scalars().all()
+        total = db.execute(count_query).scalar_one()
 
     part_ids = [p.id for p in parts]
     compatible_vehicles: dict[int, list[int]] = {}
@@ -254,6 +259,7 @@ def list_parts(
         limit=pagination.limit,
         offset=pagination.offset,
         has_next=(pagination.offset + pagination.limit) < total,
+        search_relaxed=search_relaxed,
     )
 
 
@@ -272,56 +278,23 @@ def list_catalog_brands(db: Session = Depends(get_db)):
 
 @router.get("/catalog/compatibilities", response_model=List[CatalogFacetItem])
 def list_catalog_compatibilities(
-    q: str = Query("", description="Case-insensitive substring filter"),
+    q: str = Query("", description="Smart multi-token compatibility filter"),
     limit: int = Query(25, ge=1, le=100, description="Maximum suggestions to return"),
     db: Session = Depends(get_db),
 ):
     """Return limited distinct non-blank compatibility values matching q."""
-    conds = [
-        Part.is_active.is_(True),
-        Part.compatibility_text.is_not(None),
-        func.btrim(Part.compatibility_text) != "",
-    ]
-    if q.strip():
-        conds.append(func.lower(Part.compatibility_text).like(func.lower(f"%{q.strip()}%")))
-
-    rows = db.execute(
-        select(
-            func.btrim(Part.compatibility_text).label("val"),
-            func.count(Part.id).label("cnt"),
-        )
-        .where(and_(*conds))
-        .group_by(func.btrim(Part.compatibility_text))
-        .order_by(func.count(Part.id).desc(), func.lower(func.btrim(Part.compatibility_text)).asc())
-        .limit(limit)
-    ).all()
+    rows = smart_compatibility_suggestions(db, q, limit=limit)
     return [CatalogFacetItem(value=val, count=cnt) for val, cnt in rows]
 
 
 @router.get("/catalog/part-names", response_model=List[CatalogFacetItem])
 def list_catalog_part_names(
-    q: str = Query("", description="Case-insensitive substring filter"),
+    q: str = Query("", description="Smart multi-token part name search"),
     limit: int = Query(25, ge=1, le=100, description="Maximum suggestions to return"),
     db: Session = Depends(get_db),
 ):
     """Return limited distinct non-blank part name suggestions matching q."""
-    conds = [
-        Part.is_active.is_(True),
-        func.btrim(Part.part_name) != "",
-    ]
-    if q.strip():
-        conds.append(func.lower(Part.part_name).like(func.lower(f"%{q.strip()}%")))
-
-    rows = db.execute(
-        select(
-            func.btrim(Part.part_name).label("val"),
-            func.count(Part.id).label("cnt"),
-        )
-        .where(and_(*conds))
-        .group_by(func.btrim(Part.part_name))
-        .order_by(func.count(Part.id).desc(), func.lower(func.btrim(Part.part_name)).asc())
-        .limit(limit)
-    ).all()
+    rows = smart_part_name_suggestions(db, q, limit=limit)
     return [CatalogFacetItem(value=val, count=cnt) for val, cnt in rows]
 
 

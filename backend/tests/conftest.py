@@ -69,6 +69,7 @@ os.environ.setdefault("APP_ENV", "development")
 os.environ.setdefault("AUTH_COOKIE_SECURE", "false")
 
 from app.auth import hash_password, login_rate_limiter  # noqa: E402
+from app.search import reset_compat_cache  # noqa: E402
 from app.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import (  # noqa: E402
@@ -104,11 +105,13 @@ def setup_test_schema():
 def clean_tables():
     """Truncate all tables and reset rate limiter before each test for full isolation."""
     login_rate_limiter.reset()
+    reset_compat_cache()
     table_names = ", ".join(f'"{t.name}"' for t in reversed(Base.metadata.sorted_tables))
     with test_engine.begin() as conn:
         conn.execute(text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE"))
     yield
     login_rate_limiter.reset()
+    reset_compat_cache()
 
 
 @pytest.fixture()
