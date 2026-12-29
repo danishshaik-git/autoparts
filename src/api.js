@@ -294,6 +294,35 @@ export function getCurrentUser(options) {
   return requestJson('/api/auth/me', options);
 }
 
+export function createCategory(payload, options) {
+  return requestJson('/api/categories', {
+    ...options,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateCategory(categoryId, payload, options) {
+  if (categoryId === undefined || categoryId === null || categoryId === '') {
+    throw new TypeError('updateCategory requires a valid categoryId');
+  }
+  return requestJson(`/api/categories/${encodeURIComponent(categoryId)}`, {
+    ...options,
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function deleteCategory(categoryId, options) {
+  if (categoryId === undefined || categoryId === null || categoryId === '') {
+    throw new TypeError('deleteCategory requires a valid categoryId');
+  }
+  return requestJson(`/api/categories/${encodeURIComponent(categoryId)}`, {
+    ...options,
+    method: 'DELETE',
+  });
+}
+
 export function createSupplier(payload, options) {
   return requestJson('/api/suppliers', {
     ...options,

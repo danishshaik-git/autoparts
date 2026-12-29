@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpDown, Bike, Boxes, CircleAlert, CircleCheck, CircleOff, Eye, EyeOff, IndianRupee, LogOut, Orbit, Pencil, Plus, RotateCcw, Search, Settings2, SlidersHorizontal, Smartphone, Trash2, UserRound, X } from 'lucide-react';
 import { formatRupees, getPartStatus, normalizePart, seedParts } from './data.js';
-import { buildNotesWithDisplayMeta, createPart, createStockMovement, createSupplier, createVehicle, deletePart as deleteApiPart, deleteSupplier, deleteVehicle, getCategories, getCurrentUser, getHealth, getInventorySummary, getParts, getSuppliers, getVehicles, login as loginApi, logout as logoutApi, mapApiPartToUiPart, updatePart, updateSupplier, updateVehicle } from './api.js';
+import { buildNotesWithDisplayMeta, createCategory, createPart, createStockMovement, createSupplier, createVehicle, deleteCategory, deletePart as deleteApiPart, deleteSupplier, deleteVehicle, getCategories, getCurrentUser, getHealth, getInventorySummary, getParts, getSuppliers, getVehicles, login as loginApi, logout as logoutApi, mapApiPartToUiPart, updateCategory, updatePart, updateSupplier, updateVehicle } from './api.js';
 
 const STORAGE_KEY = 'parts-desk.inventory.v1';
 const HIDE_BUY_PRICES_KEY = 'parts-desk.hide-buy-prices';
@@ -1226,7 +1226,292 @@ function VehiclesTab({ onAuthError }) {
   );
 }
 
-function ManageModal({ onClose, onAuthError }) {
+const EMPTY_CATEGORY_FORM = {
+  name: '',
+  description: '',
+};
+
+function CategoriesTab({ onAuthError, onCategoriesChanged }) {
+  const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState(null);
+  const [search, setSearch] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState(null);
+  const [form, setForm] = useState(EMPTY_CATEGORY_FORM);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
+
+  async function loadCategories(signal) {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await getCategories({ signal });
+      if (signal?.aborted) return;
+      const list = Array.isArray(data) ? data : [];
+      setCategories(list);
+      if (onCategoriesChanged) onCategoriesChanged(list);
+    } catch (err) {
+      if (signal?.aborted) return;
+      if (onAuthError(err)) return;
+      setError(formatApiErrorDetail(err, 'Failed to load categories.'));
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    loadCategories(controller.signal);
+    return () => controller.abort();
+  }, []);
+
+  const filteredCategories = useMemo(() => {
+    const sorted = [...categories].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    const term = search.trim().toLowerCase();
+    if (!term) return sorted;
+    return sorted.filter((cat) =>
+      [cat.name, cat.description].filter(Boolean).join(' ').toLowerCase().includes(term)
+    );
+  }, [categories, search]);
+
+  function openAdd() {
+    setEditingCategory(null);
+    setForm(EMPTY_CATEGORY_FORM);
+    setFormError('');
+    setNotice(null);
+    setFormOpen(true);
+  }
+
+  function openEdit(category) {
+    setEditingCategory(category);
+    setForm({
+      name: category.name ?? '',
+      description: category.description ?? '',
+    });
+    setFormError('');
+    setNotice(null);
+    setFormOpen(true);
+  }
+
+  function closeForm() {
+    if (saving) return;
+    setFormOpen(false);
+    setEditingCategory(null);
+    setForm(EMPTY_CATEGORY_FORM);
+    setFormError('');
+  }
+
+  function updateField(event) {
+    const { name, value } = event.target;
+    setForm((current) => ({ ...current, [name]: value }));
+  }
+
+  async function submitForm(event) {
+    event.preventDefault();
+    if (saving) return;
+    setFormError('');
+
+    const trimmedName = form.name.trim();
+    if (!trimmedName) {
+      setFormError('Category name is required.');
+      return;
+    }
+
+    const payload = {
+      name: trimmedName,
+      description: form.description.trim() || null,
+    };
+
+    setSaving(true);
+    try {
+      if (editingCategory) {
+        await updateCategory(editingCategory.id, payload);
+        setNotice({ tone: 'success', text: `Updated category "${trimmedName}".` });
+      } else {
+        await createCategory(payload);
+        setNotice({ tone: 'success', text: `Added category "${trimmedName}".` });
+      }
+      setFormOpen(false);
+      setEditingCategory(null);
+      setForm(EMPTY_CATEGORY_FORM);
+      await loadCategories();
+    } catch (err) {
+      if (onAuthError(err)) return;
+      setFormError(formatApiErrorDetail(err, 'Could not save category.'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleDelete(category) {
+    if (deletingId !== null || saving) return;
+    if (!window.confirm(`Delete category "${category.name}"?`)) return;
+    setDeletingId(category.id);
+    setNotice(null);
+    try {
+      await deleteCategory(category.id);
+      setNotice({ tone: 'success', text: `Deleted category "${category.name}".` });
+      if (editingCategory?.id === category.id) {
+        closeForm();
+      }
+      await loadCategories();
+    } catch (err) {
+      if (onAuthError(err)) return;
+      setNotice({
+        tone: 'error',
+        text: formatApiErrorDetail(err, `Could not delete category "${category.name}".`),
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  return (
+    <div className="manage-panel" role="tabpanel" aria-label="Categories">
+      {notice && (
+        <div className={`feedback-notice manage-feedback feedback-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}>
+          <span>{notice.text}</span>
+          <button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setNotice(null)}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      <div className="manage-toolbar">
+        <label className="search-box manage-search">
+          <Search size={15} />
+          <input
+            aria-label="Search categories"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search category name or description"
+          />
+        </label>
+        <button className="button button-primary" type="button" onClick={openAdd} disabled={saving}>
+          <Plus size={15} /> Add category
+        </button>
+      </div>
+
+      {formOpen && (
+        <form className="manage-form-card" onSubmit={submitForm} noValidate>
+          <div className="manage-form-head">
+            <h3>{editingCategory ? 'Edit category' : 'Add category'}</h3>
+            <button className="icon-button" type="button" disabled={saving} onClick={closeForm} aria-label="Close category form">
+              <X size={16} />
+            </button>
+          </div>
+          <div className="form-grid">
+            <label className="field span-2">
+              Name *
+              <input
+                autoFocus
+                name="name"
+                maxLength={100}
+                value={form.name}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="e.g. Suspension"
+                required
+              />
+            </label>
+            <label className="field span-2">
+              Description
+              <input
+                name="description"
+                maxLength={500}
+                value={form.description}
+                onChange={updateField}
+                disabled={saving}
+                placeholder="Optional"
+              />
+            </label>
+          </div>
+          {formError && <p className="form-error" role="alert">{formError}</p>}
+          <div className="modal-actions manage-form-actions">
+            <button className="button button-quiet" type="button" disabled={saving} onClick={closeForm}>
+              Cancel
+            </button>
+            <button className="button button-primary" type="submit" disabled={saving}>
+              {saving ? 'Saving…' : editingCategory ? 'Save category' : 'Create category'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {loading ? (
+        <div className="manage-state">
+          <strong>Loading categories…</strong>
+          <span>Fetching records from database.</span>
+        </div>
+      ) : error ? (
+        <div className="manage-state manage-state-error" role="alert">
+          <strong>Could not load categories</strong>
+          <span>{error}</span>
+          <button className="button button-outline" type="button" onClick={() => loadCategories()}>
+            Retry
+          </button>
+        </div>
+      ) : categories.length === 0 ? (
+        <div className="manage-state">
+          <strong>No categories yet.</strong>
+          <span>Use Add category to create your first category.</span>
+        </div>
+      ) : filteredCategories.length === 0 ? (
+        <div className="manage-state">
+          <strong>No matching categories</strong>
+          <span>Try a different search term.</span>
+        </div>
+      ) : (
+        <div className="manage-list">
+          {filteredCategories.map((category) => {
+            const busy = deletingId === category.id || saving;
+            return (
+              <article className="manage-card" key={category.id}>
+                <div className="manage-card-main">
+                  <div className="manage-card-head">
+                    <strong>{category.name}</strong>
+                  </div>
+                  {category.description && (
+                    <div className="manage-card-meta">
+                      <span>{category.description}</span>
+                    </div>
+                  )}
+                </div>
+                <div className="manage-card-actions">
+                  <button
+                    className="icon-button row-icon"
+                    type="button"
+                    title="Edit category"
+                    aria-label={`Edit ${category.name}`}
+                    disabled={busy}
+                    onClick={() => openEdit(category)}
+                  >
+                    <Pencil size={14} />
+                  </button>
+                  <button
+                    className="icon-button row-icon delete-icon"
+                    type="button"
+                    title={deletingId === category.id ? 'Deleting…' : 'Delete category'}
+                    aria-label={`Delete ${category.name}`}
+                    disabled={busy}
+                    onClick={() => handleDelete(category)}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ManageModal({ onClose, onAuthError, onCategoriesChanged }) {
   const [activeTab, setActiveTab] = useState('suppliers');
   return (
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
@@ -1259,10 +1544,21 @@ function ManageModal({ onClose, onAuthError }) {
           >
             Vehicles
           </button>
+          <button
+            className={`manage-tab${activeTab === 'categories' ? ' active' : ''}`}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'categories'}
+            onClick={() => setActiveTab('categories')}
+          >
+            Categories
+          </button>
         </div>
         {activeTab === 'suppliers'
           ? <SuppliersTab onAuthError={onAuthError} />
-          : <VehiclesTab onAuthError={onAuthError} />}
+          : activeTab === 'vehicles'
+            ? <VehiclesTab onAuthError={onAuthError} />
+            : <CategoriesTab onAuthError={onAuthError} onCategoriesChanged={onCategoriesChanged} />}
         <div className="modal-actions">
           <button className="button button-outline" type="button" onClick={onClose}>
             Close
@@ -1657,7 +1953,7 @@ export default function App() {
     </section>
     <footer className="app-footer"><span>GALAXY AUTOPARTS <span className="footer-dot">·</span> SAMPLE CATALOG</span><span>Reference prices only. Confirm supplier rates before purchase.</span></footer>
     {showForm && <PartForm initialPart={editing} existingParts={parts} isApiMode={isApiMode} canEditBuyPrice={isOwnerRole} apiCategories={apiCategories} apiSuppliers={apiSuppliers} suppliersLoaded={suppliersLoaded} apiVehicles={apiVehicles} vehiclesLoaded={vehiclesLoaded} isSaving={isSaving} onClose={closeForm} onSave={savePart} />}
-    {showManageModal && isApiMode && currentUser?.role === 'owner' && <ManageModal onClose={closeManageModal} onAuthError={handleApiError} />}
+    {showManageModal && isApiMode && currentUser?.role === 'owner' && <ManageModal onClose={closeManageModal} onAuthError={handleApiError} onCategoriesChanged={setApiCategories} />}
     {showInstallHelp && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowInstallHelp(false)}><section className="part-modal install-modal" role="dialog" aria-modal="true" aria-labelledby="install-title"><div className="modal-heading"><div><span className="eyebrow">GALAXY AUTOPARTS</span><h2 id="install-title">Install on your device</h2></div><button className="icon-button" onClick={() => setShowInstallHelp(false)} aria-label="Close install help"><X size={19} /></button></div><p><strong>iPhone or iPad:</strong> open this page in Safari, tap Share, then choose Add to Home Screen.</p><p><strong>Android:</strong> open this page in Chrome and choose Install app from the browser menu.</p><p><strong>Computer:</strong> use the install icon in your browser’s address bar when available.</p><div className="modal-actions"><button className="button button-primary" onClick={() => setShowInstallHelp(false)}>Done</button></div></section></div>}
   </main>;
 }
