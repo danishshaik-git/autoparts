@@ -1,7 +1,7 @@
-const CACHE_NAME = 'galaxy-autoparts-shell-v3';
+const CACHE_NAME = 'galaxy-autoparts-shell-v4';
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/manifest.webmanifest', '/app-icon.svg', '/app-icon-192.png', '/app-icon-512.png', '/apple-touch-icon.png'])));
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/manifest.webmanifest', '/favicon-32-v2.png', '/favicon-16-v2.png', '/icon-192-v2.png', '/icon-512-v2.png', '/apple-touch-icon-v2.png'])));
   self.skipWaiting();
 });
 
