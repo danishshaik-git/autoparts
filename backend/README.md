@@ -448,3 +448,42 @@ npm run build
 - **Never run `seed_catalog.py --apply` on production** — it contains 111 sample parts and prices.
 - **Same-site deployment:** session cookies use `HttpOnly` + `SameSite=Lax`. Host the frontend and API on the same registrable domain (or proxy `/api` under the frontend origin) so browsers reliably send the session cookie.
 - **Login rate limiting & security headers (Task L6a):** `POST /api/auth/login` uses a thread-safe **in-process** sliding-window limiter (default: 5 failures / 15 min per normalized username + IP, returning `429` with `Retry-After`). Because state is in-process, multi-worker/multi-instance deployments should also enforce rate limiting at the reverse proxy or shared store. API responses include `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, and `Strict-Transport-Security` when `APP_ENV=production`. CSP is intentionally deferred so FastAPI `/docs` continues working in development. Auth events are logged via Python `logging` with username/IP/status only (never passwords, cookies, hashes, or secrets).
+
+## Render Single-Origin Deployment (Task L6b)
+
+One Docker web service serves both the built frontend (`dist/`) and the FastAPI API from the same HTTPS origin, backed by managed PostgreSQL. Run **1 instance and 1 Uvicorn worker** while login rate limiting is in-process.
+
+### Packaging files
+- `Dockerfile` — multi-stage build (`node:24-slim` runs `npm ci && npm run build`; `python:3.14-slim` installs `backend/requirements.txt`, copies `backend/` and `dist/`).
+- `.dockerignore` — excludes `.git`, `node_modules`, `dist`, `.venv`, tests, backups, and `.env*` files.
+- `backend/scripts/start_prod.sh` — runs `alembic upgrade head`, then `exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}" --workers 1`. Fails fast if migrations or startup config fail. **Never runs `seed_catalog.py`.**
+- `render.yaml` — Blueprint for `galaxy-autoparts-web` + `galaxy-autoparts-db` (no secrets or plan prices hardcoded).
+
+### Required Render environment variables
+- `APP_ENV=production`
+- `DATABASE_URL` — auto-wired from `galaxy-autoparts-db`
+- `AUTH_SECRET_KEY` — auto-generated strong random secret (>= 32 chars)
+- `AUTH_COOKIE_SECURE=true`
+- `CORS_ALLOWED_ORIGINS` — exact HTTPS Render origin (e.g. `https://<service>.onrender.com`, no wildcard)
+- `LOGIN_MAX_FAILED_ATTEMPTS=5`
+- `LOGIN_WINDOW_MINUTES=15`
+- `TRUST_PROXY_HEADERS` — default `false`. Enable (`true`) only after confirming Render's edge proxy overwrites `X-Forwarded-For` cleanly so attackers cannot spoof IPs.
+- `VITE_ALLOW_OFFLINE_DEMO` — leave **unset / false** at build time so unreachable API shows **Server unavailable** instead of sample buy prices.
+
+### Remaining manual Render steps
+1. Sign in to Render and connect this GitHub repo; create services from `render.yaml` (choose a paid single instance + PostgreSQL plan with automated backups).
+2. Set `CORS_ALLOWED_ORIGINS` to the exact `https://<service>.onrender.com` URL after creation.
+3. Confirm first deploy passes `/health` and migrations succeed cleanly on an empty database.
+4. Open a one-off Render Shell and create the real owner and staff accounts interactively:
+   ```sh
+   cd /app/backend
+   python scripts/create_user.py
+   ```
+5. Optionally run the **one-time catalog-only seed** (never auto-run at startup; zero stock/prices, no supplier/rack/compatibility links):
+   ```sh
+   cd /app/backend
+   python scripts/seed_catalog.py --catalog-only          # dry-run first
+   python scripts/seed_catalog.py --catalog-only --apply  # apply once after review
+   ```
+   Verify the summary shows total catalog count, `0` available, `0` low stock, all out of stock, and `₹0` estimated reorder cost before stocking real items. Rerunning is safe and never overwrites existing parts.
+6. Smoke-test login, staff price masking, editing/stocking a part, and mobile layout on a phone.

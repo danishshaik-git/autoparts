@@ -1,8 +1,8 @@
-const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000';
+const DEFAULT_API_BASE_URL = import.meta.env?.PROD ? '' : 'http://127.0.0.1:8000';
 const DEFAULT_TIMEOUT_MS = 8000;
 
 export const API_BASE_URL = (
-  import.meta.env?.VITE_API_BASE_URL || DEFAULT_API_BASE_URL
+  import.meta.env?.VITE_API_BASE_URL ?? DEFAULT_API_BASE_URL
 ).replace(/\/+$/, '');
 
 export class ApiError extends Error {
@@ -16,7 +16,8 @@ export class ApiError extends Error {
 }
 
 async function requestJson(path, { method = 'GET', params = null, body: requestBody = undefined, timeoutMs = DEFAULT_TIMEOUT_MS, signal = null } = {}) {
-  const url = new URL(`${API_BASE_URL}${path}`);
+  const baseOrigin = API_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8000');
+  const url = new URL(`${baseOrigin}${path}`);
   if (params) {
     for (const [key, value] of Object.entries(params)) {
       if (value !== undefined && value !== null && value !== '') {

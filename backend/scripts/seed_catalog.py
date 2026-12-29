@@ -302,8 +302,13 @@ def check_db_state(report: AuditReport) -> Optional[Dict[str, object]]:
 
 
 
-def _seed_notes(row) -> str:
-    parts = ["Sample seed data - verify fitment and price."]
+def _seed_notes(row, catalog_only: bool = False) -> str:
+    prefix = (
+        "Catalog entry — verify before use."
+        if catalog_only
+        else "Sample seed data - verify fitment and price."
+    )
+    parts = [prefix]
     if row.raw_type:
         parts.append(f"Vehicle type: {row.raw_type}.")
     if row.raw_compatible_vehicle:
@@ -316,13 +321,21 @@ def _seed_notes(row) -> str:
     return " ".join(parts)
 
 
-def apply_import(report: AuditReport) -> None:
+def apply_import(
+    report: AuditReport,
+    *,
+    catalog_only: bool = False,
+    db=None,
+) -> tuple[int, int, int]:
     """Idempotent import (--apply only). Never overwrites existing parts or deletes rows."""
-    from sqlalchemy import func, select
+    from decimal import Decimal
+    from sqlalchemy import select
     from app.database import SessionLocal
     from app.models import Category, Part
 
-    db = SessionLocal()
+    owns_session = db is None
+    if owns_session:
+        db = SessionLocal()
     created_cats = 0
     created_parts = 0
     skipped_existing = 0
@@ -358,13 +371,14 @@ def apply_import(report: AuditReport) -> None:
                     brand=row.brand,
                     category_id=category.id,
                     supplier_id=None,
-                    quantity=row.quantity,
-                    minimum_stock=row.minimum_stock,
+                    supplier_part_number=None,
+                    quantity=0 if catalog_only else row.quantity,
+                    minimum_stock=0 if catalog_only else row.minimum_stock,
                     unit=row.unit,
-                    rack_location=row.rack_location,
-                    purchase_price=row.purchase_price,
-                    selling_price=row.selling_price,
-                    notes=_seed_notes(row),
+                    rack_location=None if catalog_only else row.rack_location,
+                    purchase_price=Decimal("0.00") if catalog_only else row.purchase_price,
+                    selling_price=Decimal("0.00") if catalog_only else row.selling_price,
+                    notes=_seed_notes(row, catalog_only=catalog_only),
                     is_active=True,
                 )
             )
@@ -373,15 +387,18 @@ def apply_import(report: AuditReport) -> None:
 
         db.commit()
         print(
-            f"APPLY complete: categories_created={created_cats}, "
+            f"APPLY complete ({'catalog-only' if catalog_only else 'sample'}): "
+            f"categories_created={created_cats}, "
             f"parts_created={created_parts}, existing_parts_untouched={skipped_existing}"
         )
+        return created_cats, created_parts, skipped_existing
     except Exception as exc:
         db.rollback()
         print(f"APPLY failed and rolled back: {type(exc).__name__}", file=sys.stderr)
         sys.exit(1)
     finally:
-        db.close()
+        if owns_session:
+            db.close()
 
 
 def print_report(csv_path: Path, report: AuditReport, db_plan: Optional[Dict[str, object]], mode: str) -> None:
@@ -464,6 +481,14 @@ def main() -> None:
         help="Path to catalog CSV (default: backend/data/catalog_seed.csv)",
     )
     parser.add_argument(
+        "--catalog-only",
+        action="store_true",
+        help=(
+            "Zero out quantity, minimum_stock, purchase_price, selling_price and "
+            "clear rack_location/supplier for newly created parts (for production catalog setup)."
+        ),
+    )
+    parser.add_argument(
         "--apply",
         action="store_true",
         help="Execute idempotent import into PostgreSQL (default: dry-run only).",
@@ -477,11 +502,20 @@ def main() -> None:
 
     report = audit_csv(csv_path)
     db_plan = check_db_state(report)
-    mode = "APPLY" if args.apply else "DRY-RUN"
+    if args.catalog_only:
+        mode = "CATALOG-ONLY APPLY" if args.apply else "CATALOG-ONLY DRY-RUN"
+    else:
+        mode = "APPLY" if args.apply else "DRY-RUN"
     print_report(csv_path, report, db_plan, mode)
+    if args.catalog_only:
+        print(
+            "\nCatalog-only policy: new parts get quantity=0, minimum_stock=0, "
+            "purchase_price=0.00, selling_price=0.00, supplier_id=NULL, "
+            "supplier_part_number=NULL, rack_location=NULL, is_active=true."
+        )
 
     if args.apply:
-        apply_import(report)
+        apply_import(report, catalog_only=args.catalog_only)
     else:
         print("\nDRY-RUN complete. No database rows were inserted, updated, or deleted.")
 

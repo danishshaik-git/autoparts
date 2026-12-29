@@ -1,12 +1,17 @@
 import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from app.auth import validate_auth_config
 from app.routers.auth import router as auth_router
 from app.routers.inventory import router as inventory_router
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+RESERVED_SPA_PREFIXES = ("api", "docs", "redoc", "openapi.json", "health")
 
 DEFAULT_DEV_CORS_ORIGINS = [
     "http://localhost:5173",
@@ -77,3 +82,50 @@ async def add_security_headers(request: Request, call_next):
 @app.get("/health")
 def health_check() -> dict[str, str]:
     return {"status": "ok", "service": "galaxy-autoparts-api"}
+
+
+def get_frontend_dist_dir() -> Path:
+    explicit = os.getenv("FRONTEND_DIST_DIR", "").strip()
+    if explicit:
+        return Path(explicit).expanduser().resolve()
+    return (PROJECT_ROOT / "dist").resolve()
+
+
+def _is_reserved_path(rel_path: str) -> bool:
+    cleaned = rel_path.lstrip("/")
+    if not cleaned:
+        return False
+    first = cleaned.split("/", 1)[0]
+    return first in RESERVED_SPA_PREFIXES
+
+
+def register_spa_routes(target_app: FastAPI, dist_dir: Path) -> bool:
+    """Serve built Vite assets and SPA fallback when dist/index.html exists."""
+    dist_root = dist_dir.resolve()
+    index_file = dist_root / "index.html"
+    if not index_file.is_file():
+        return False
+
+    @target_app.api_route(
+        "/{full_path:path}",
+        methods=["GET", "HEAD"],
+        include_in_schema=False,
+    )
+    def serve_spa(full_path: str):
+        if _is_reserved_path(full_path):
+            raise HTTPException(status_code=404, detail="Not Found")
+
+        rel = full_path.lstrip("/")
+        if rel:
+            candidate = (dist_root / rel).resolve()
+            if not candidate.is_relative_to(dist_root):
+                raise HTTPException(status_code=404, detail="Not Found")
+            if candidate.is_file():
+                return FileResponse(candidate)
+
+        return FileResponse(index_file)
+
+    return True
+
+
+register_spa_routes(app, get_frontend_dist_dir())

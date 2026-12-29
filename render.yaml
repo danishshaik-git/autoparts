@@ -1,0 +1,37 @@
+# Render Blueprint for Galaxy AutoParts (single-origin web service + managed PostgreSQL).
+# Plan sizes/pricing are intentionally omitted; select appropriate paid plans in Render UI.
+# Never commit real secret values or passwords to this file.
+
+services:
+  - type: web
+    name: galaxy-autoparts-web
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    numInstances: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: galaxy-autoparts-db
+          property: connectionString
+      - key: AUTH_SECRET_KEY
+        generateValue: true
+      - key: AUTH_COOKIE_SECURE
+        value: "true"
+      # Set in Render dashboard to the exact HTTPS origin, e.g. https://galaxy-autoparts-web.onrender.com
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: LOGIN_MAX_FAILED_ATTEMPTS
+        value: "5"
+      - key: LOGIN_WINDOW_MINUTES
+        value: "15"
+      # Default false. Only set true if you confirm Render's proxy overwrites X-Forwarded-For cleanly.
+      - key: TRUST_PROXY_HEADERS
+        value: "false"
+
+databases:
+  - name: galaxy-autoparts-db
+    databaseName: galaxy_autoparts
+    user: galaxy_autoparts
