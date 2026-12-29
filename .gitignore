@@ -10,3 +10,6 @@ backend/.venv/
 __pycache__/
 *.pyc
 .vscode/
+backups/
+*.dump
+*.dump.part

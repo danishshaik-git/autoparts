@@ -329,3 +329,47 @@ Reads username, role (`owner`/`staff`), and password interactively via `getpass`
 
 ### CORS & frontend note
 CORS allows credentials (`allow_credentials=True`) for Vite origins (`http://localhost:5173`, `http://127.0.0.1:5173`) without wildcards. Until Task G2 wires the frontend login UI and `credentials: 'include'`, the frontend will fall back to offline/local mode because unauthenticated API requests now return `401`.
+
+## Backup, Verify & Restore (Task J1)
+
+> **Security & privacy warning:** PostgreSQL backups contain business data and **user password hashes**. Store backup files privately, never commit them to Git (`backups/`, `*.dump`, and `*.dump.part` are ignored), and never share them publicly.
+
+Both scripts resolve paths relative to the project root, so they can be run from either the project root or `backend/`. They read `DATABASE_URL` from the environment or `backend/.env` and pass credentials to PostgreSQL client tools via environment variables only—never printing URLs or passwords.
+
+### 1. Create a backup
+```sh
+backend/.venv/bin/python backend/scripts/backup_db.py --verify
+```
+Creates a timestamped custom-format archive at `backups/galaxy-autoparts-YYYYMMDD-HHMMSS.dump` (using `--no-owner --no-privileges`), writes safely via a temporary `.part` file, and prints only safe facts (path, database name, size, and archive entry count with `--verify`).
+
+### 2. Verify a backup without modifying any database
+```sh
+backend/.venv/bin/python backend/scripts/restore_db.py --verify backups/galaxy-autoparts-YYYYMMDD-HHMMSS.dump
+```
+Runs `pg_restore --list` to confirm the archive is readable and prints the entry count.
+
+### 3. Restore into a separate test database first (recommended)
+Stop the API server or avoid concurrent writes before restoring. The script never drops or creates databases automatically:
+
+```sh
+createdb -h /tmp galaxy_autoparts_restore_test
+backend/.venv/bin/python backend/scripts/restore_db.py \
+  --backup backups/galaxy-autoparts-YYYYMMDD-HHMMSS.dump \
+  --target-db galaxy_autoparts_restore_test \
+  --confirm-restore
+```
+
+Guard rules:
+- Refuses to run without both `--backup PATH` and `--target-db NAME`.
+- Refuses to run without `--confirm-restore`.
+- Refuses to restore into `galaxy_autoparts_dev` unless `--allow-dev-overwrite` is also passed.
+- Runs pre-restore archive verification, then restores with `--exit-on-error --single-transaction --no-owner --no-privileges`.
+- `--clean` (optional): adds `--clean --if-exists` to drop existing tables/objects inside the target database before recreating them. **This is destructive to existing contents in the target database.**
+
+### 4. Post-restore checks
+After restoring, verify both Alembic revision and inventory summary against the expected state before pointing the app at the restored database:
+```sh
+cd backend
+.venv/bin/alembic current
+```
+Then confirm total parts, available / low-stock / out-of-stock counts, and estimated reorder cost in the app or via `GET /api/inventory/summary`.
