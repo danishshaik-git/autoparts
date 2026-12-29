@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 from typing import List, Optional, Literal
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 # -- Category schemas --
@@ -11,8 +11,9 @@ class CategoryCreate(BaseModel):
     name: str = Field(..., max_length=100)
     description: Optional[str] = Field(None, max_length=500)
 
-    @validator("name")
-    def name_not_whitespace(cls, v):
+    @field_validator("name")
+    @classmethod
+    def name_not_whitespace(cls, v: str) -> str:
         if v.strip() == "":
             raise ValueError("name must not be whitespace-only")
         return v.strip()
@@ -22,22 +23,22 @@ class CategoryUpdate(BaseModel):
     name: Optional[str] = Field(None, max_length=100)
     description: Optional[str] = Field(None, max_length=500)
 
-    @validator("name")
-    def name_not_whitespace_if_provided(cls, v):
+    @field_validator("name")
+    @classmethod
+    def name_not_whitespace_if_provided(cls, v: Optional[str]) -> Optional[str]:
         if v is not None and v.strip() == "":
             raise ValueError("name must not be whitespace-only")
         return v
 
 
 class CategoryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     name: str
     description: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
-
-    class Config:
-        from_attributes = True
 
 
 # -- Supplier schemas --
@@ -53,16 +54,18 @@ class SupplierCreate(BaseModel):
     notes: Optional[str] = Field(None, max_length=500)
     is_active: bool = True
 
-    @validator("name")
-    def name_not_whitespace(cls, v):
+    @field_validator("name")
+    @classmethod
+    def name_not_whitespace(cls, v: str) -> str:
         if v.strip() == "":
             raise ValueError("name must not be whitespace-only")
         return v.strip()
 
-    @validator("gstin", pre=True, always=True)
+    @field_validator("gstin", mode="before")
+    @classmethod
     def gstin_normalize(cls, v):
-        if v is not None:
-            return v.strip().upper() or None or None
+        if v is not None and isinstance(v, str):
+            return v.strip().upper() or None
         return v
 
 
@@ -76,20 +79,24 @@ class SupplierUpdate(BaseModel):
     notes: Optional[str] = Field(None, max_length=500)
     is_active: Optional[bool] = None
 
-    @validator("name")
-    def name_not_whitespace_if_provided(cls, v):
+    @field_validator("name")
+    @classmethod
+    def name_not_whitespace_if_provided(cls, v: Optional[str]) -> Optional[str]:
         if v is not None and v.strip() == "":
             raise ValueError("name must not be whitespace-only")
         return v
 
-    @validator("gstin", pre=True, always=True)
+    @field_validator("gstin", mode="before")
+    @classmethod
     def gstin_normalize_if_provided(cls, v):
-        if v is not None:
-            return v.strip().upper() or None or None
+        if v is not None and isinstance(v, str):
+            return v.strip().upper() or None
         return v
 
 
 class SupplierRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     name: str
     contact_person: Optional[str] = None
@@ -102,11 +109,11 @@ class SupplierRead(BaseModel):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
-
 
 # -- Vehicle schemas --
+
+
+VALID_VEHICLE_TYPES = ("bike", "scooter", "moped", "three_wheeler", "other")
 
 
 class VehicleCreate(BaseModel):
@@ -119,19 +126,18 @@ class VehicleCreate(BaseModel):
     year_to: Optional[int] = Field(None, ge=1886, le=2200)
     notes: Optional[str] = Field(None, max_length=500)
 
-    @validator("vehicle_type")
-    def vehicle_type_must_be_valid(cls, v):
-        valid_types = ["bike", "scooter", "moped", "three_wheeler", "other"]
-        if v.lower() not in valid_types:
-            raise ValueError(f"vehicle_type must be one of {valid_types}")
+    @field_validator("vehicle_type")
+    @classmethod
+    def vehicle_type_must_be_valid(cls, v: str) -> str:
+        if v.lower() not in VALID_VEHICLE_TYPES:
+            raise ValueError(f"vehicle_type must be one of {list(VALID_VEHICLE_TYPES)}")
         return v.lower()
 
-    @validator("year_to")
-    def year_to_not_lt_year_from(cls, v, values):
-        year_from = values.get("year_from")
-        if v is not None and year_from is not None and year_from > v:
+    @model_validator(mode="after")
+    def year_range_valid(self) -> "VehicleCreate":
+        if self.year_to is not None and self.year_from is not None and self.year_from > self.year_to:
             raise ValueError("year_from must not be greater than year_to")
-        return v
+        return self
 
 
 class VehicleUpdate(BaseModel):
@@ -144,23 +150,23 @@ class VehicleUpdate(BaseModel):
     year_to: Optional[int] = Field(None, ge=1886, le=2200)
     notes: Optional[str] = Field(None, max_length=500)
 
-    @validator("vehicle_type")
-    def vehicle_type_valid_if_provided(cls, v):
-        if v is not None:
-            valid_types = ["bike", "scooter", "moped", "three_wheeler", "other"]
-            if v.lower() not in valid_types:
-                raise ValueError(f"vehicle_type must be one of {valid_types}")
+    @field_validator("vehicle_type")
+    @classmethod
+    def vehicle_type_valid_if_provided(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and v.lower() not in VALID_VEHICLE_TYPES:
+            raise ValueError(f"vehicle_type must be one of {list(VALID_VEHICLE_TYPES)}")
         return v
 
-    @validator("year_to")
-    def year_to_not_lt_year_from_if_both_provided(cls, v, values):
-        year_from = values.get("year_from")
-        if v is not None and year_from is not None and year_from > v:
+    @model_validator(mode="after")
+    def year_range_valid_if_both_provided(self) -> "VehicleUpdate":
+        if self.year_to is not None and self.year_from is not None and self.year_from > self.year_to:
             raise ValueError("year_from must not be greater than year_to")
-        return v
+        return self
 
 
 class VehicleRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     make: str
     model: str
@@ -173,8 +179,6 @@ class VehicleRead(BaseModel):
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
 
 class PartPrice(BaseModel):
     purchase_price: float
@@ -189,14 +193,15 @@ class PartStock(BaseModel):
 
 
 class PartCompatibilitySummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     vehicle_id: int
     vehicle_summary: str
 
-    class Config:
-        from_attributes = True
-
 
 class PartRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     part_name: str
     part_number: str
@@ -217,64 +222,56 @@ class PartRead(BaseModel):
     compatible_vehicle_summaries: List[str] = []
     stock_status: Literal["available", "low_stock", "out_of_stock"]
 
-    class Config:
-        from_attributes = True
-
 
 # -- Inventory summary schema --
 
 
 class InventorySummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     total_parts: int
     available: int
     low_stock: int
     out_of_stock: int
     estimated_reorder_cost: Optional[float] = None
 
-    class Config:
-        from_attributes = True
-
 
 # -- Pagination schemas --
 
 
 class PaginationParams(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     limit: int = Field(default=100, ge=1, le=200)
     offset: int = Field(default=0, ge=0)
 
-    class Config:
-        from_attributes = True
-
 
 class PaginatedParts(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     items: List[PartRead]
     total: int
     limit: int
     offset: int
     has_next: bool
 
-    class Config:
-        from_attributes = True
-
 
 # -- Endpoint response schemas --
 
 
 class ApiResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     success: bool = True
     data: dict
     message: Optional[str] = None
 
-    class Config:
-        from_attributes = True
-
 
 class ErrorResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     success: bool = False
     detail: str
-
-    class Config:
-        from_attributes = True
 
 
 # -- Part write schemas (Task D2) --
@@ -310,14 +307,16 @@ class PartCreate(BaseModel):
     is_active: bool = True
     compatible_vehicle_ids: List[int] = Field(default_factory=list)
 
-    @validator("part_name", "part_number")
+    @field_validator("part_name", "part_number")
+    @classmethod
     def required_text_not_blank(cls, v: str) -> str:
         trimmed = v.strip()
         if not trimmed:
             raise ValueError("must not be empty or whitespace-only")
         return trimmed
 
-    @validator("unit")
+    @field_validator("unit")
+    @classmethod
     def validate_unit(cls, v: str) -> str:
         trimmed = v.strip().lower()
         if not trimmed:
@@ -326,7 +325,8 @@ class PartCreate(BaseModel):
             raise ValueError(f"unit must be one of: {', '.join(VALID_PART_UNITS)}")
         return trimmed
 
-    @validator("brand", "supplier_part_number", "rack_location", "notes", pre=True)
+    @field_validator("brand", "supplier_part_number", "rack_location", "notes", mode="before")
+    @classmethod
     def normalize_optional_text(cls, v):
         if v is None:
             return None
@@ -335,11 +335,13 @@ class PartCreate(BaseModel):
             return trimmed if trimmed else None
         return v
 
-    @validator("purchase_price", "selling_price")
+    @field_validator("purchase_price", "selling_price")
+    @classmethod
     def quantize_price(cls, v: Decimal) -> Decimal:
         return v.quantize(Decimal("0.01"))
 
-    @validator("compatible_vehicle_ids")
+    @field_validator("compatible_vehicle_ids")
+    @classmethod
     def dedupe_vehicle_ids(cls, v: List[int]) -> List[int]:
         return _dedupe_preserve_order(v)
 
@@ -361,7 +363,8 @@ class PartUpdate(BaseModel):
     is_active: Optional[bool] = None
     compatible_vehicle_ids: Optional[List[int]] = None
 
-    @validator("part_name", "part_number")
+    @field_validator("part_name", "part_number")
+    @classmethod
     def required_text_not_blank_if_provided(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             raise ValueError("must not be null")
@@ -370,13 +373,15 @@ class PartUpdate(BaseModel):
             raise ValueError("must not be empty or whitespace-only")
         return trimmed
 
-    @validator("category_id", "quantity", "minimum_stock", "is_active")
+    @field_validator("category_id", "quantity", "minimum_stock", "is_active")
+    @classmethod
     def non_nullable_fields(cls, v):
         if v is None:
             raise ValueError("must not be null")
         return v
 
-    @validator("unit")
+    @field_validator("unit")
+    @classmethod
     def validate_unit_if_provided(cls, v: Optional[str]) -> Optional[str]:
         if v is None:
             raise ValueError("unit must not be null")
@@ -387,7 +392,8 @@ class PartUpdate(BaseModel):
             raise ValueError(f"unit must be one of: {', '.join(VALID_PART_UNITS)}")
         return trimmed
 
-    @validator("brand", "supplier_part_number", "rack_location", "notes", pre=True)
+    @field_validator("brand", "supplier_part_number", "rack_location", "notes", mode="before")
+    @classmethod
     def normalize_optional_text(cls, v):
         if v is None:
             return None
@@ -396,13 +402,15 @@ class PartUpdate(BaseModel):
             return trimmed if trimmed else None
         return v
 
-    @validator("purchase_price", "selling_price")
+    @field_validator("purchase_price", "selling_price")
+    @classmethod
     def quantize_price_if_provided(cls, v: Optional[Decimal]) -> Optional[Decimal]:
         if v is None:
             raise ValueError("price must not be null")
         return v.quantize(Decimal("0.01"))
 
-    @validator("compatible_vehicle_ids")
+    @field_validator("compatible_vehicle_ids")
+    @classmethod
     def validate_vehicle_ids_if_provided(cls, v: Optional[List[int]]) -> Optional[List[int]]:
         if v is None:
             raise ValueError("compatible_vehicle_ids must not be null")
@@ -421,13 +429,15 @@ class StockMovementCreate(BaseModel):
     reason: Optional[str] = Field(None, max_length=255)
     note: Optional[str] = Field(None, max_length=1000)
 
-    @validator("quantity_change")
+    @field_validator("quantity_change")
+    @classmethod
     def quantity_change_nonzero(cls, v: int) -> int:
         if v == 0:
             raise ValueError("quantity_change must not be 0")
         return v
 
-    @validator("reason", "note", pre=True)
+    @field_validator("reason", "note", mode="before")
+    @classmethod
     def normalize_optional_text(cls, v):
         if v is None:
             return None
@@ -436,22 +446,22 @@ class StockMovementCreate(BaseModel):
             return trimmed if trimmed else None
         return v
 
-    @validator("movement_type")
-    def validate_sign_for_movement_type(cls, v: str, values) -> str:
-        qty = values.get("quantity_change")
-        if qty is not None:
-            if v in ("stock_in", "return") and qty <= 0:
-                raise ValueError(
-                    f"quantity_change must be positive for movement_type '{v}'"
-                )
-            if v in ("sale", "damage") and qty >= 0:
-                raise ValueError(
-                    f"quantity_change must be negative for movement_type '{v}'"
-                )
-        return v
+    @model_validator(mode="after")
+    def validate_sign_for_movement_type(self) -> "StockMovementCreate":
+        if self.movement_type in ("stock_in", "return") and self.quantity_change <= 0:
+            raise ValueError(
+                f"quantity_change must be positive for movement_type '{self.movement_type}'"
+            )
+        if self.movement_type in ("sale", "damage") and self.quantity_change >= 0:
+            raise ValueError(
+                f"quantity_change must be negative for movement_type '{self.movement_type}'"
+            )
+        return self
 
 
 class StockMovementRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     part_id: int
     movement_type: StockMovementType
@@ -459,9 +469,6 @@ class StockMovementRead(BaseModel):
     reason: Optional[str] = None
     note: Optional[str] = None
     created_at: Optional[datetime] = None
-
-    class Config:
-        from_attributes = True
 
 
 class StockAdjustmentResponse(BaseModel):
@@ -489,7 +496,8 @@ class LoginRequest(BaseModel):
     username: str = Field(..., max_length=100)
     password: str = Field(..., min_length=1, max_length=256)
 
-    @validator("username")
+    @field_validator("username")
+    @classmethod
     def trim_username(cls, v: str) -> str:
         trimmed = v.strip()
         if not trimmed:
@@ -498,8 +506,7 @@ class LoginRequest(BaseModel):
 
 
 class UserRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     username: str
     role: UserRole
-
-    class Config:
-        from_attributes = True
