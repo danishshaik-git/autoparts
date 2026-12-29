@@ -1,12 +1,14 @@
-"""Tests for safe idempotent startup bootstrap (Task L6c)."""
+"""Tests for safe idempotent startup bootstrap (Task L6c / V2i / V2j)."""
 
 import gzip
 import logging
 import sys
+import threading
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -270,3 +272,127 @@ def test_bootstrap_large_catalog_failure_fails_clearly_without_leaking(
         run_bootstrap(db=db_session, large_catalog_path=gz_path)
     assert secret not in str(exc_info.value)
     assert "ValueError" in str(exc_info.value)
+
+
+@pytest.mark.parametrize("raw_val", [None, "", "false", "0", "1", "yes"])
+def test_background_bootstrap_skips_unless_exact_true(monkeypatch, raw_val):
+    if raw_val is None:
+        monkeypatch.delenv("BOOTSTRAP_LARGE_CATALOG", raising=False)
+    else:
+        monkeypatch.setenv("BOOTSTRAP_LARGE_CATALOG", raw_val)
+
+    called = False
+
+    def _spy(_path):
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(bootstrap_mod, "_run_large_catalog_worker", _spy)
+    monkeypatch.setattr(bootstrap_mod, "_background_thread", None)
+
+    assert bootstrap_mod.start_large_catalog_bootstrap_background() is False
+    assert called is False
+    assert bootstrap_mod._background_thread is None
+
+
+def test_lifespan_starts_background_bootstrap_and_health_does_not_block(monkeypatch):
+    from app.main import app
+
+    monkeypatch.setenv("BOOTSTRAP_LARGE_CATALOG", "true")
+    monkeypatch.setattr(bootstrap_mod, "_background_thread", None)
+
+    worker_started = threading.Event()
+    release_worker = threading.Event()
+
+    def _slow_worker(_path):
+        worker_started.set()
+        release_worker.wait(timeout=5)
+
+    monkeypatch.setattr(bootstrap_mod, "_run_large_catalog_worker", _slow_worker)
+
+    with TestClient(app) as http:
+        assert worker_started.wait(timeout=2), "background worker did not start"
+        resp = http.get("/health")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "ok"
+        assert not release_worker.is_set()
+        thread = bootstrap_mod._background_thread
+        assert thread is not None and thread.is_alive()
+
+    release_worker.set()
+    thread.join(timeout=2)
+    assert not thread.is_alive()
+
+
+def test_bootstrap_large_catalog_skips_when_advisory_lock_held(
+    db_session, monkeypatch, tmp_path, caplog
+):
+    gz_path = tmp_path / "large.csv.gz"
+    gz_path.write_bytes(b"placeholder")
+
+    monkeypatch.setattr(bootstrap_mod, "_try_acquire_advisory_lock", lambda *_a, **_kw: False)
+
+    called = False
+
+    def _spy(*_args, **_kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("import_catalog must not run when advisory lock is held")
+
+    monkeypatch.setattr(bootstrap_mod, "import_catalog", _spy)
+
+    with caplog.at_level(logging.INFO, logger="galaxy_autoparts.bootstrap"):
+        result = bootstrap_mod.bootstrap_large_catalog(
+            db_session, True, catalog_path=gz_path, use_advisory_lock=True
+        )
+
+    assert result is None
+    assert called is False
+    assert "advisory lock already held" in " ".join(r.getMessage() for r in caplog.records)
+
+
+def test_background_worker_failure_does_not_crash_and_redacts_secrets(
+    db_session, monkeypatch, tmp_path, caplog
+):
+    import app.database as app_db
+
+    secret = "UltraSecretRenderDbPass!777"
+    gz_path = tmp_path / "large.csv.gz"
+    gz_path.write_bytes(b"placeholder")
+
+    class _NoCloseSession:
+        def __getattr__(self, name):
+            return getattr(db_session, name)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(app_db, "SessionLocal", lambda: _NoCloseSession())
+    monkeypatch.setattr(bootstrap_mod, "_try_acquire_advisory_lock", lambda *_a, **_kw: True)
+    monkeypatch.setattr(bootstrap_mod, "_release_advisory_lock", lambda *_a, **_kw: None)
+
+    def _boom(*_args, **_kwargs):
+        raise ConnectionError(f"failed connecting with {secret}")
+
+    monkeypatch.setattr(bootstrap_mod, "import_catalog", _boom)
+
+    with caplog.at_level(logging.ERROR, logger="galaxy_autoparts.bootstrap"):
+        # Must swallow exception inside daemon worker
+        bootstrap_mod._run_large_catalog_worker(gz_path)
+
+    log_text = " ".join(r.getMessage() for r in caplog.records)
+    assert "ConnectionError" in log_text
+    assert secret not in log_text
+
+
+def test_bootstrap_main_defers_large_catalog_to_background(monkeypatch):
+    recorded: dict[str, object] = {}
+
+    def _fake_run_bootstrap(**kwargs):
+        recorded.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(bootstrap_mod, "run_bootstrap", _fake_run_bootstrap)
+    rc = bootstrap_mod.main()
+    assert rc == 0
+    assert recorded.get("run_large_catalog") is False

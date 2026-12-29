@@ -433,3 +433,73 @@ export function deleteVehicle(vehicleId, options) {
     method: 'DELETE',
   });
 }
+
+// -- Shop Billing API (Task V4 — NO GST / NO tax fields) --
+
+export function getShopSettings(options) {
+  return requestJson('/api/shop-settings', options);
+}
+
+export function updateShopSettings(payload, options) {
+  return requestJson('/api/shop-settings', {
+    ...options,
+    method: 'PUT',
+    body: payload,
+  });
+}
+
+export function createBill(payload, options) {
+  return requestJson('/api/bills', {
+    ...options,
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function updateBill(billId, payload, options) {
+  return requestJson(`/api/bills/${encodeURIComponent(billId)}`, {
+    ...options,
+    method: 'PUT',
+    body: payload,
+  });
+}
+
+export function finalizeBill(billId, options) {
+  return requestJson(`/api/bills/${encodeURIComponent(billId)}/finalize`, {
+    ...options,
+    method: 'POST',
+  });
+}
+
+export function voidBill(billId, reason, options) {
+  return requestJson(`/api/bills/${encodeURIComponent(billId)}/void`, {
+    ...options,
+    method: 'POST',
+    body: { reason },
+  });
+}
+
+export function deleteDraftBill(billId, options) {
+  return requestJson(`/api/bills/${encodeURIComponent(billId)}`, {
+    ...options,
+    method: 'DELETE',
+  });
+}
+
+export function listBills(params = {}, options = {}) {
+  return requestJson('/api/bills', {
+    ...options,
+    params,
+  });
+}
+
+export function getBill(billId, options) {
+  return requestJson(`/api/bills/${encodeURIComponent(billId)}`, options);
+}
+
+export function getSalesSummary(period = 'today', options = {}) {
+  return requestJson('/api/sales/summary', {
+    ...options,
+    params: { period },
+  });
+}

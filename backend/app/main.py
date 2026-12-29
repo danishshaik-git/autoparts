@@ -1,4 +1,6 @@
+import logging
 import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,10 +10,13 @@ from fastapi.responses import FileResponse
 
 from app.auth import validate_auth_config
 from app.routers.auth import router as auth_router
+from app.routers.billing import router as billing_router
 from app.routers.inventory import router as inventory_router
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 RESERVED_SPA_PREFIXES = ("api", "docs", "redoc", "openapi.json", "health")
+logger = logging.getLogger("galaxy_autoparts.app")
 
 DEFAULT_DEV_CORS_ORIGINS = [
     "http://localhost:5173",
@@ -47,12 +52,22 @@ def validate_startup_config() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     validate_startup_config()
+    if str(SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPTS_DIR))
+    try:
+        from bootstrap import start_large_catalog_bootstrap_background
+
+        start_large_catalog_bootstrap_background()
+    except Exception as exc:
+        # Never block Uvicorn port bind / health check if background trigger fails.
+        logger.error("large catalog background bootstrap trigger failed: %s", type(exc).__name__)
     yield
 
 
 app = FastAPI(title="Galaxy AutoParts API", lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(inventory_router)
+app.include_router(billing_router)
 
 app.add_middleware(
     CORSMiddleware,

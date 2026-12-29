@@ -16,7 +16,9 @@ import csv
 import gzip
 import re
 import sys
+import time
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 
@@ -918,13 +920,18 @@ def import_catalog(
     *,
     apply: bool = False,
     batch_size: int = 2000,
+    progress_callback: Callable[[int, int, int, int, float], None] | None = None,
+    progress_every: int = 10000,
 ) -> dict[str, object]:
     """Run dry-run or batched idempotent catalog import/merge against db."""
+    started_at = time.monotonic()
     rows, stats, skipped = load_catalog_rows(csv_gz_path)
+    total_valid_rows = len(rows)
 
     existing_cats: dict[str, Category] = {
         _norm(c.name): c for c in db.execute(select(Category)).scalars().all()
     }
+    cat_id_by_key: dict[str, int] = {k: c.id for k, c in existing_cats.items()}
     cat_name_by_id: dict[int, str] = {c.id: c.name for c in existing_cats.values()}
     needed_cat_keys: dict[str, str] = {}
     for row in rows:
@@ -967,11 +974,12 @@ def import_catalog(
             cat = Category(name=cat_name)
             db.add(cat)
             existing_cats[_norm(cat_name)] = cat
-        db.flush()
-        for cat in existing_cats.values():
+        db.commit()
+        for key, cat in existing_cats.items():
+            cat_id_by_key[key] = cat.id
             cat_name_by_id[cat.id] = cat.name
 
-    for row in rows:
+    for idx, row in enumerate(rows, start=1):
         source_key = str(row["source_key"])
         part_name = str(row["part_name"])
         part_number = row["part_number"]
@@ -1022,7 +1030,7 @@ def import_catalog(
 
         if matched is not None:
             matched_existing_ids.add(matched.id)
-            target_cat = existing_cats.get(_norm(cat_name))
+            target_cat_id = cat_id_by_key.get(_norm(cat_name))
             current_cat_name = cat_name_by_id.get(matched.category_id, "")
             current_is_uncategorized = _norm(current_cat_name) == "uncategorized"
 
@@ -1038,9 +1046,9 @@ def import_catalog(
                     elif _norm(current_cat_name) != _norm(cat_name):
                         existing_category_preserved_owner += 1
             else:
-                if target_cat is not None and matched.category_id != target_cat.id:
+                if target_cat_id is not None and matched.category_id != target_cat_id:
                     should_update_cat = True
-                elif target_cat is None and _norm(current_cat_name) != _norm(cat_name):
+                elif target_cat_id is None and _norm(current_cat_name) != _norm(cat_name):
                     # Dry-run where target category does not yet exist in DB
                     should_update_cat = True
 
@@ -1077,8 +1085,8 @@ def import_catalog(
                     matched.part_number = part_number
                     matched.brand = brand
                     matched.part_type = effective_part_type
-                    if should_update_cat and target_cat is not None:
-                        matched.category_id = target_cat.id
+                    if should_update_cat and target_cat_id is not None:
+                        matched.category_id = target_cat_id
                     matched.compatibility_text = compatibility_text
                     matched.source = CATALOG_SOURCE
                     matched.source_key = source_key
@@ -1096,7 +1104,7 @@ def import_catalog(
                         part_number=part_number,
                         brand=brand,
                         part_type=part_type,
-                        category_id=existing_cats[_norm(cat_name)].id,
+                        category_id=cat_id_by_key[_norm(cat_name)],
                         compatibility_text=compatibility_text,
                         source=CATALOG_SOURCE,
                         source_key=source_key,
@@ -1114,12 +1122,22 @@ def import_catalog(
                 pending_writes += 1
 
         if apply and pending_writes >= batch_size:
-            db.flush()
+            db.commit()
             pending_writes = 0
+
+        if progress_callback and progress_every > 0 and idx % progress_every == 0:
+            progress_callback(
+                idx,
+                total_valid_rows,
+                new_to_add,
+                matched_replaced,
+                time.monotonic() - started_at,
+            )
 
     if apply:
         db.commit()
 
+    elapsed_seconds = round(time.monotonic() - started_at, 2)
     unmatched_old_kept = len(existing_parts) - len(matched_existing_ids)
     expected_final_total = unmatched_old_kept + len(matched_existing_ids) + new_to_add
 
@@ -1140,6 +1158,7 @@ def import_catalog(
         "unmatched_old_kept": unmatched_old_kept,
         "ambiguous_matches": ambiguous_matches,
         "expected_final_total": expected_final_total,
+        "elapsed_seconds": elapsed_seconds,
     }
 
 

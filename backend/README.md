@@ -486,13 +486,14 @@ One Docker web service serves both the built frontend (`dist/`) and the FastAPI 
 5. Smoke-test staff price masking, editing/stocking a part, and mobile layout on a phone.
 
 ### One-time production rollout for large catalog (no Shell required)
-1. Push the code first (with `BOOTSTRAP_LARGE_CATALOG` unset or `false`). Wait for Render to go **Live** and confirm production still shows **111** parts and login works normally.
-2. In Render dashboard env vars, set `BOOTSTRAP_LARGE_CATALOG=true` and redeploy. Wait for the deploy to finish and become **Live** (if import fails, startup fails loudly without logging secrets).
+1. Push the code (even while `BOOTSTRAP_LARGE_CATALOG=true` is already set). Uvicorn binds the port and passes `/health` **immediately**; the large catalog import runs in a single **background daemon thread** protected by a PostgreSQL advisory lock so duplicate starts cannot run concurrently.
+2. Monitor Render logs until you see `bootstrap_large_catalog complete: rows=... added=... matched_replaced=... final_total=... elapsed=...s` (progress logs print every 10,000 rows; batches commit incrementally so the app stays usable and partial runs resume cleanly via `source_key`).
 3. Verify in the app:
    - Total Parts expected: **107,980** (`107,869` catalog rows + `111` old unmatched parts; note any difference if extra parts were manually added).
+   - Existing stocked/available parts are preserved (e.g. production's `2` available parts remain intact).
    - Search `Bajaj`, compatibility `Platina`, and `break` — confirm results, dropdowns, and cleaned names/numbers work.
    - Open **Reorder list** as owner — confirm zero-minimum catalog rows are excluded.
-4. **Immediately after verifying:** set `BOOTSTRAP_LARGE_CATALOG=false` (or delete the env var) and redeploy so normal startups stay fast.
+4. **Immediately after verifying:** set `BOOTSTRAP_LARGE_CATALOG=false` (or delete the env var) and redeploy so normal startups stay idle.
 5. **Warning:** Render Free web services sleep after inactivity and Free PostgreSQL expires after 30 days. Upgrade to paid plans with automated backups before relying on real shop stock.
 
 ## Large Indian Bike-Parts Catalog Backend (Task V1)

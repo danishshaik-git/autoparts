@@ -523,3 +523,224 @@ class UserRead(BaseModel):
 
     username: str
     role: UserRole
+
+
+# -- Shop billing schemas (Task V4 — NO GST / NO tax fields) --
+
+
+DiscountType = Literal["amount", "percent"]
+PaymentMode = Literal["cash", "upi", "card", "credit", "mixed"]
+BillStatus = Literal["draft", "finalized", "void"]
+
+
+class ShopSettingsRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    shop_name: str
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    footer_note: Optional[str] = None
+    updated_at: Optional[datetime] = None
+
+
+class ShopSettingsUpdate(BaseModel):
+    shop_name: str = Field(..., max_length=150)
+    address: Optional[str] = Field(None, max_length=400)
+    phone: Optional[str] = Field(None, max_length=60)
+    footer_note: Optional[str] = Field(None, max_length=300)
+
+    @field_validator("shop_name")
+    @classmethod
+    def shop_name_not_blank(cls, v: str) -> str:
+        trimmed = v.strip()
+        if not trimmed:
+            raise ValueError("shop_name must not be empty")
+        return trimmed
+
+    @field_validator("address", "phone", "footer_note", mode="before")
+    @classmethod
+    def normalize_optional_shop_text(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str):
+            trimmed = v.strip()
+            return trimmed if trimmed else None
+        return v
+
+
+class BillItemInput(BaseModel):
+    part_id: int
+    quantity: int = Field(..., gt=0)
+    unit_price: Decimal = Field(..., ge=0)
+    discount_type: DiscountType = "amount"
+    discount_value: Decimal = Field(default=Decimal("0.00"), ge=0)
+    update_part_selling_price: bool = False
+
+
+class BillWritePayload(BaseModel):
+    customer_name: Optional[str] = Field(None, max_length=150)
+    customer_phone: Optional[str] = Field(None, max_length=32)
+    vehicle_number: Optional[str] = Field(None, max_length=40)
+    overall_discount_type: DiscountType = "amount"
+    overall_discount_value: Decimal = Field(default=Decimal("0.00"), ge=0)
+    round_off_enabled: bool = False
+    payment_mode: PaymentMode = "cash"
+    payment_details: Optional[str] = Field(None, max_length=200)
+    amount_paid: Optional[Decimal] = Field(default=None, ge=0)
+    notes: Optional[str] = Field(None, max_length=500)
+    items: List[BillItemInput] = Field(..., min_length=1, max_length=200)
+
+    @field_validator("customer_name", "customer_phone", "vehicle_number", "payment_details", "notes", mode="before")
+    @classmethod
+    def normalize_optional_bill_text(cls, v):
+        if v is None:
+            return None
+        if isinstance(v, str):
+            trimmed = v.strip()
+            return trimmed if trimmed else None
+        return v
+
+
+class BillItemRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    part_id: int
+    part_name_snapshot: str
+    part_number_snapshot: Optional[str] = None
+    brand_snapshot: Optional[str] = None
+    compatibility_snapshot: Optional[str] = None
+    unit_snapshot: str
+    quantity: int
+    mrp_price: Decimal
+    unit_price: Decimal
+    discount_type: DiscountType
+    discount_value: Decimal
+    discount_amount: Decimal
+    line_gross: Decimal
+    line_total: Decimal
+    update_part_selling_price: bool
+    sort_order: int
+
+
+class BillSummaryItem(BaseModel):
+    id: int
+    bill_number: Optional[str] = None
+    status: BillStatus
+    customer_name: Optional[str] = None
+    customer_phone: Optional[str] = None
+    vehicle_number: Optional[str] = None
+    item_count: int
+    subtotal: Decimal
+    total_discount: Decimal
+    round_off_amount: Decimal
+    grand_total: Decimal
+    payment_mode: PaymentMode
+    amount_paid: Decimal
+    balance_due: Decimal
+    created_by_username: str
+    created_at: Optional[datetime] = None
+    finalized_at: Optional[datetime] = None
+    voided_at: Optional[datetime] = None
+    void_reason: Optional[str] = None
+
+
+class PaginatedBills(BaseModel):
+    items: List[BillSummaryItem]
+    total: int
+    limit: int
+    offset: int
+    has_next: bool
+
+
+class BillRead(BaseModel):
+    id: int
+    bill_number: Optional[str] = None
+    status: BillStatus
+    customer_name: Optional[str] = None
+    customer_phone: Optional[str] = None
+    vehicle_number: Optional[str] = None
+    subtotal: Decimal
+    item_discount_total: Decimal
+    overall_discount_type: DiscountType
+    overall_discount_value: Decimal
+    overall_discount_amount: Decimal
+    total_discount: Decimal
+    round_off_enabled: bool
+    round_off_amount: Decimal
+    grand_total: Decimal
+    payment_mode: PaymentMode
+    payment_details: Optional[str] = None
+    amount_paid: Decimal
+    balance_due: Decimal
+    notes: Optional[str] = None
+    created_by_username: str
+    finalized_by_username: Optional[str] = None
+    voided_by_username: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+    finalized_at: Optional[datetime] = None
+    voided_at: Optional[datetime] = None
+    void_reason: Optional[str] = None
+    items: List[BillItemRead]
+    shop_settings: ShopSettingsRead
+
+
+class BillVoidRequest(BaseModel):
+    reason: str = Field(..., max_length=300)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_not_blank(cls, v: str) -> str:
+        trimmed = v.strip()
+        if not trimmed:
+            raise ValueError("Void reason is required.")
+        return trimmed
+
+
+class SalesPaymentBreakdown(BaseModel):
+    payment_mode: PaymentMode
+    bill_count: int
+    total_amount: Decimal
+
+
+class SalesTopPart(BaseModel):
+    part_id: int
+    part_name: str
+    part_number: Optional[str] = None
+    quantity_sold: int
+    total_amount: Decimal
+
+
+class SalesStaffBreakdown(BaseModel):
+    username: str
+    bill_count: int
+    total_sales: Decimal
+
+
+class SoldItemRow(BaseModel):
+    bill_id: int
+    bill_number: Optional[str] = None
+    finalized_at: Optional[datetime] = None
+    part_name: str
+    part_number: Optional[str] = None
+    quantity: int
+    unit_price: Decimal
+    discount_amount: Decimal
+    line_total: Decimal
+    payment_mode: PaymentMode
+    billed_by_username: str
+
+
+class SalesSummaryRead(BaseModel):
+    period: str
+    bill_count: int
+    total_sales: Decimal
+    total_discount: Decimal
+    total_collected: Decimal
+    total_balance_due: Decimal
+    payment_breakdown: List[SalesPaymentBreakdown]
+    top_parts: List[SalesTopPart]
+    staff_breakdown: List[SalesStaffBreakdown]
+    credit_pending_bills: List[BillSummaryItem]
+    sold_items: List[SoldItemRow]
