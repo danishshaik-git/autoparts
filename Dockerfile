@@ -25,6 +25,7 @@ RUN pip install --no-cache-dir -r ./backend/requirements.txt
 COPY backend/alembic.ini ./backend/alembic.ini
 COPY backend/alembic ./backend/alembic
 COPY backend/app ./backend/app
+COPY backend/data ./backend/data
 COPY backend/scripts ./backend/scripts
 COPY --from=frontend-build /app/dist ./dist
 

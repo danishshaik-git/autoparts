@@ -137,3 +137,17 @@ def test_bootstrap_catalog_creates_zeroed_parts_and_preserves_edits_on_rerun(
     assert part.purchase_price == Decimal("95.00")
     assert part.selling_price == Decimal("150.00")
     assert part.rack_location == "B1"
+
+
+def test_dockerfile_includes_catalog_seed_csv_for_bootstrap():
+    repo_root = BACKEND_DIR.parent
+    dockerfile_text = (repo_root / "Dockerfile").read_text(encoding="utf-8")
+    dockerignore_lines = [
+        line.strip()
+        for line in (repo_root / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+
+    assert "COPY backend/data ./backend/data" in dockerfile_text
+    assert "backend/data" not in dockerignore_lines
+    assert (repo_root / "backend" / "data" / "catalog_seed.csv").is_file()
