@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpDown, Bike, Boxes, CircleAlert, CircleCheck, CircleOff, ClipboardList, Download, Eye, EyeOff, IndianRupee, LogOut, Orbit, Pencil, Plus, RotateCcw, Search, Settings2, SlidersHorizontal, Smartphone, Trash2, UserRound, X } from 'lucide-react';
 import { formatRupees, getPartStatus, normalizePart, seedParts } from './data.js';
 import { buildNotesWithDisplayMeta, createCategory, createPart, createStockMovement, createSupplier, createVehicle, deleteCategory, deletePart as deleteApiPart, deleteSupplier, deleteVehicle, getCategories, getCurrentUser, getHealth, getInventorySummary, getParts, getSuppliers, getVehicles, login as loginApi, logout as logoutApi, mapApiPartToUiPart, updateCategory, updatePart, updateSupplier, updateVehicle } from './api.js';
@@ -37,6 +37,65 @@ function readParts() {
 
 function SummaryCard({ title, value, note, tone, icon: Icon }) {
   return <article className={`summary-card ${tone}`}><div className="summary-top"><span>{title}</span><Icon size={18} /></div><strong>{value}</strong><small>{note}</small></article>;
+}
+
+function SnapshotInsights({ parts, summary, isLoading }) {
+  const topCategories = useMemo(() => {
+    const counts = new Map();
+    for (const part of parts) {
+      const cat = part.category || 'Uncategorized';
+      counts.set(cat, (counts.get(cat) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 5);
+  }, [parts]);
+
+  const total = summary.total || 0;
+  const availPct = total > 0 ? (summary.Available / total) * 100 : 0;
+  const lowPct = total > 0 ? (summary['Low Stock'] / total) * 100 : 0;
+  const outPct = total > 0 ? (summary['Out of Stock'] / total) * 100 : 0;
+  const maxCat = topCategories[0]?.[1] || 1;
+
+  if (isLoading || total === 0) return null;
+
+  return (
+    <section className="insights-grid" aria-label="Current inventory snapshot">
+      <div className="insight-card">
+        <div className="insight-head">
+          <strong>Stock status distribution</strong>
+          <span>Current snapshot</span>
+        </div>
+        <div className="status-bar-track" role="img" aria-label={`${summary.Available} available, ${summary['Low Stock']} low stock, ${summary['Out of Stock']} out of stock`}>
+          {availPct > 0 && <div className="status-seg-avail" style={{ width: `${availPct}%` }} />}
+          {lowPct > 0 && <div className="status-seg-low" style={{ width: `${lowPct}%` }} />}
+          {outPct > 0 && <div className="status-seg-out" style={{ width: `${outPct}%` }} />}
+        </div>
+        <div className="status-legend">
+          <span><i className="legend-dot status-seg-avail" />Available {Math.round(availPct)}%</span>
+          <span><i className="legend-dot status-seg-low" />Low {Math.round(lowPct)}%</span>
+          <span><i className="legend-dot status-seg-out" />Out {Math.round(outPct)}%</span>
+        </div>
+      </div>
+      <div className="insight-card">
+        <div className="insight-head">
+          <strong>Top categories</strong>
+          <span>Current snapshot · parts count</span>
+        </div>
+        <div className="cat-bars">
+          {topCategories.map(([name, count]) => (
+            <div className="cat-bar-row" key={name}>
+              <span className="cat-bar-name" title={name}>{name}</span>
+              <div className="cat-bar-track">
+                <div className="cat-bar-fill" style={{ width: `${(count / maxCat) * 100}%` }} />
+              </div>
+              <span className="cat-bar-count">{count}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
 }
 
 function PartActions({ part, onQuantityChange, onEdit, onDelete, stockDisabled = false, editDisabled = false, deleteDisabled = false, showDelete = true }) {
@@ -1972,6 +2031,25 @@ export default function App() {
   const [showManageModal, setShowManageModal] = useState(false);
   const [showReorderModal, setShowReorderModal] = useState(false);
   const [retryingConnection, setRetryingConnection] = useState(false);
+  const searchInputRef = useRef(null);
+
+  useEffect(() => {
+    function onKeyDown(event) {
+      const target = event.target;
+      const inField =
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (event.key === '/' && !inField && !showForm && !showManageModal && !showReorderModal) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showForm, showManageModal, showReorderModal]);
 
   function resetToLogin(message = '') {
     setCurrentUser(null);
@@ -2301,11 +2379,12 @@ export default function App() {
     <section className="summary-grid" aria-label="Inventory summary">
       <SummaryCard title="Total parts" value={isLoading ? '—' : summary.total} note="Across all categories" tone="tone-neutral" icon={Boxes} /><SummaryCard title="Available" value={isLoading ? '—' : summary.Available} note="Above minimum stock" tone="tone-green" icon={CircleCheck} /><SummaryCard title="Low stock" value={isLoading ? '—' : summary['Low Stock']} note="Reorder recommended" tone="tone-amber" icon={CircleAlert} /><SummaryCard title="Out of stock" value={isLoading ? '—' : summary['Out of Stock']} note="Needs replenishment" tone="tone-red" icon={CircleOff} />
     </section>
+    <SnapshotInsights parts={parts} summary={summary} isLoading={isLoading} />
     <section className="inventory-section" aria-labelledby="parts-heading">
       {isApiMode && <div className="mode-notice" role="status">{isOwnerRole ? 'Database mode: Add, edit, delete and stock (+/-) save to PostgreSQL. Reset demo data is local-only.' : 'Database mode: Add, edit and stock (+/-) save to PostgreSQL. Reset demo data is local-only.'}</div>}
       {notice && <div className={`feedback-notice feedback-${notice.tone}`} role={notice.tone === 'error' ? 'alert' : 'status'}><span>{notice.text}</span><button type="button" className="notice-dismiss" aria-label="Dismiss notice" onClick={() => setNotice(null)}><X size={14} /></button></div>}
       <div className="section-heading"><div><span className="eyebrow">PARTS CATALOG</span><h2 id="parts-heading">All parts {hasFilters && !isLoading && <span>{visible.length}</span>}</h2></div><div className="section-tools"><span className="updated-label"><IndianRupee size={13} /> Prices in INR</span><button className="button button-outline desktop-clear" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }} disabled={!hasFilters}><SlidersHorizontal size={15} /> Clear filters</button></div></div>
-      <div className="filter-bar"><label className="search-box"><Search size={17} /><input aria-label="Search parts" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, part no. or vehicle" /><kbd>⌘ K</kbd></label><button className="mobile-filter-toggle" aria-expanded={filtersOpen} aria-controls="inventory-filters" onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal size={16} /> Filters{activeFilterCount > 0 && <span>{activeFilterCount}</span>}</button><div className={`filter-selects${filtersOpen ? ' filters-open' : ''}`} id="inventory-filters">
+      <div className="filter-bar"><label className="search-box"><Search size={17} /><input ref={searchInputRef} aria-label="Search parts" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search name, part no., supplier or vehicle" /><kbd>⌘ K /</kbd></label><button className="mobile-filter-toggle" aria-expanded={filtersOpen} aria-controls="inventory-filters" onClick={() => setFiltersOpen((open) => !open)}><SlidersHorizontal size={16} /> Filters{activeFilterCount > 0 && <span>{activeFilterCount}</span>}</button><div className={`filter-selects${filtersOpen ? ' filters-open' : ''}`} id="inventory-filters">
         <Filter label="TYPE" value={filters.type} options={['All types', ...options.types]} onChange={(v) => updateFilter('type', v)} /><Filter label="VEHICLE BRAND" value={filters.brand} options={['All brands', ...options.brands]} onChange={(v) => updateFilter('brand', v)} /><Filter label="CATEGORY" value={filters.category} options={['All categories', ...options.categories]} onChange={(v) => updateFilter('category', v)} /><Filter label="STATUS" value={filters.status} options={['All statuses', 'Available', 'Low Stock', 'Out of Stock']} onChange={(v) => updateFilter('status', v)} />
       </div>{hasFilters && <button className="mobile-clear" onClick={() => { setFilters(EMPTY_FILTERS); setQuery(''); }}>Clear filters</button>}</div>
       <div className="table-wrap"><table><thead><tr><th><button onClick={() => toggleSort('name')}>PART <ArrowUpDown size={12} /></button></th><th><button onClick={() => toggleSort('number')}>PART NUMBER <ArrowUpDown size={12} /></button></th><th>COMPATIBLE VEHICLE</th><th>CATEGORY</th><th>UNIT</th><th className="align-right"><button onClick={() => toggleSort('quantity')}>QTY / MIN <ArrowUpDown size={12} /></button></th><th>RACK</th><th className="align-right">PRICES</th><th>STATUS</th><th aria-label="Actions" /></tr></thead><tbody>
