@@ -372,12 +372,15 @@ export default function Billing({ currentUser, onBack, onAuthError, onStockChang
         setSearchResults(Array.isArray(res?.items) ? res.items : []);
       } catch (err) {
         if (err?.name !== 'AbortError' && err?.cause?.name !== 'AbortError') {
-          onAuthError(err);
+          setSearchResults([]);
+          if (!onAuthError(err)) {
+            setNotice({ type: 'error', text: err.detail || err.message || 'Catalog search failed. Please retry.' });
+          }
         }
       } finally {
         setSearching(false);
       }
-    }, 220);
+    }, 250);
     return () => {
       clearTimeout(timer);
       controller.abort();
@@ -771,7 +774,7 @@ export default function Billing({ currentUser, onBack, onAuthError, onStockChang
                       addPartToBill(searchResults[0]);
                     }
                   }}
-                  placeholder="Search part name, part number, brand, or vehicle…"
+                  placeholder="Search part name, number, brand, or bike name…"
                   autoComplete="off"
                 />
               </div>

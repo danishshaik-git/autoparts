@@ -2130,7 +2130,7 @@ export default function App() {
   const [dataMode, setDataMode] = useState('loading');
   const [query, setQuery] = useState('');
   const [debouncedQueryImmediate, setDebouncedQueryImmediate] = useState('');
-  const debouncedQueryRaw = useDebouncedValue(query, 300);
+  const debouncedQueryRaw = useDebouncedValue(query, 250);
   const effectiveApiQuery = query === debouncedQueryImmediate ? debouncedQueryImmediate : debouncedQueryRaw;
   const [partTypeFilter, setPartTypeFilter] = useState('');
   const debouncedPartType = useDebouncedValue(partTypeFilter, 300);
@@ -2149,6 +2149,8 @@ export default function App() {
   const [adjustingId, setAdjustingId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const [notice, setNotice] = useState(null);
+  const [partsError, setPartsError] = useState('');
+  const [apiSearchRelaxed, setApiSearchRelaxed] = useState(false);
   const [showManageModal, setShowManageModal] = useState(false);
   const [showReorderModal, setShowReorderModal] = useState(false);
   const [activeView, setActiveView] = useState('inventory');
@@ -2157,7 +2159,8 @@ export default function App() {
   const partsRequestSeqRef = useRef(0);
   const partsAbortRef = useRef(null);
 
-  // Part Name autocomplete state (database mode only)
+  // Part Name + Bike/Vehicle autocomplete state (database mode only)
+  const [bikeSuggestions, setBikeSuggestions] = useState([]);
   const [partNameSuggestions, setPartNameSuggestions] = useState([]);
   const [partNameMenuOpen, setPartNameMenuOpen] = useState(false);
   const [partNameLoading, setPartNameLoading] = useState(false);
@@ -2316,6 +2319,7 @@ export default function App() {
       else signal.addEventListener('abort', onExtAbort, { once: true });
     }
     setPartsLoading(true);
+    setPartsError('');
     try {
       const targetPage = override.page ?? page;
       const targetLimit = override.pageSize ?? pageSize;
@@ -2332,10 +2336,18 @@ export default function App() {
       setApiParts(items);
       setApiTotalParts(total);
       setApiHasNext(Boolean(data?.has_next));
+      setApiSearchRelaxed(Boolean(data?.search_relaxed));
     } catch (err) {
       if (localController.signal.aborted || seq !== partsRequestSeqRef.current) return;
       if (handleApiError(err)) throw err;
-      setNotice({ tone: 'error', text: formatApiErrorDetail(err, 'Could not load parts from database.') });
+      const msg = formatApiErrorDetail(err, 'Could not load parts from database.');
+      // Clear stale rows on error/timeout so previous results never masquerade as matches.
+      setApiParts([]);
+      setApiTotalParts(0);
+      setApiHasNext(false);
+      setApiSearchRelaxed(false);
+      setPartsError(msg);
+      setNotice({ tone: 'error', text: msg });
     } finally {
       if (signal) signal.removeEventListener('abort', onExtAbort);
       if (seq === partsRequestSeqRef.current) {
@@ -2476,26 +2488,34 @@ export default function App() {
     return () => controller.abort();
   }, [isApiMode, effectiveApiQuery, debouncedPartType, filters, page, pageSize]);
 
-  // Part Name autocomplete suggestions (database mode only, >= 2 chars)
+  // Combined Bikes / Vehicles + Parts autocomplete suggestions (database mode only, >= 2 chars)
   useEffect(() => {
     if (!isApiMode || !partNameMenuOpen) return;
     const term = debouncedPartNameQuery.trim();
     if (term.length < 2) {
+      setBikeSuggestions([]);
       setPartNameSuggestions([]);
       setPartNameLoading(false);
       return;
     }
     const controller = new AbortController();
     setPartNameLoading(true);
-    getCatalogPartNames(term, 15, { signal: controller.signal })
-      .then((data) => {
+    Promise.all([
+      getCatalogCompatibilities(term, 6, { signal: controller.signal }),
+      getCatalogPartNames(term, 10, { signal: controller.signal }),
+    ])
+      .then(([bikesData, partsData]) => {
         if (controller.signal.aborted) return;
-        setPartNameSuggestions(Array.isArray(data) ? data : []);
+        setBikeSuggestions(Array.isArray(bikesData) ? bikesData : []);
+        setPartNameSuggestions(Array.isArray(partsData) ? partsData : []);
         setPartNameActiveIdx(-1);
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        if (!handleApiError(err)) setPartNameSuggestions([]);
+        if (!handleApiError(err)) {
+          setBikeSuggestions([]);
+          setPartNameSuggestions([]);
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setPartNameLoading(false);
@@ -2727,20 +2747,38 @@ export default function App() {
     setCompatMenuOpen(false);
     setPage(0);
   }
+  function selectBikeSuggestion(value) {
+    setCompatInput(value);
+    setFilters((current) => ({ ...current, compatibility: value }));
+    setQuery('');
+    setDebouncedQueryImmediate('');
+    setBikeSuggestions([]);
+    setPartNameSuggestions([]);
+    setPartNameMenuOpen(false);
+    setPartNameActiveIdx(-1);
+    setPage(0);
+    searchInputRef.current?.focus();
+  }
   function handlePartNameKeyDown(event) {
-    if (!isApiMode || !partNameMenuOpen || partNameSuggestions.length === 0) {
+    const combined = [
+      ...bikeSuggestions.map((b) => ({ kind: 'bike', ...b })),
+      ...partNameSuggestions.map((p) => ({ kind: 'part', ...p })),
+    ];
+    if (!isApiMode || !partNameMenuOpen || combined.length === 0) {
       if (event.key === 'Escape') setPartNameMenuOpen(false);
       return;
     }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
-      setPartNameActiveIdx((idx) => (idx + 1) % partNameSuggestions.length);
+      setPartNameActiveIdx((idx) => (idx + 1) % combined.length);
     } else if (event.key === 'ArrowUp') {
       event.preventDefault();
-      setPartNameActiveIdx((idx) => (idx <= 0 ? partNameSuggestions.length - 1 : idx - 1));
+      setPartNameActiveIdx((idx) => (idx <= 0 ? combined.length - 1 : idx - 1));
     } else if (event.key === 'Enter' && partNameActiveIdx >= 0) {
       event.preventDefault();
-      selectPartNameSuggestion(partNameSuggestions[partNameActiveIdx].value);
+      const chosen = combined[partNameActiveIdx];
+      if (chosen.kind === 'bike') selectBikeSuggestion(chosen.value);
+      else selectPartNameSuggestion(chosen.value);
     } else if (event.key === 'Escape') {
       event.preventDefault();
       setPartNameMenuOpen(false);
@@ -2855,25 +2893,53 @@ export default function App() {
             <kbd>⌘ K /</kbd>
           </label>
           {isApiMode && partNameMenuOpen && query.trim().length >= 2 && (
-            <div className="autocomplete-menu" role="listbox" aria-label="Part name suggestions">
+            <div className="autocomplete-menu" role="listbox" aria-label="Bike and part suggestions">
               {partNameLoading ? (
-                <div className="autocomplete-empty">Searching part names…</div>
-              ) : partNameSuggestions.length === 0 ? (
-                <div className="autocomplete-empty">No part name suggestions</div>
+                <div className="autocomplete-empty">Searching bikes and parts…</div>
+              ) : bikeSuggestions.length === 0 && partNameSuggestions.length === 0 ? (
+                <div className="autocomplete-empty">No matching bikes or parts</div>
               ) : (
-                partNameSuggestions.map((item, idx) => (
-                  <button
-                    key={item.value}
-                    type="button"
-                    role="option"
-                    aria-selected={idx === partNameActiveIdx}
-                    className={`autocomplete-item${idx === partNameActiveIdx ? ' active' : ''}`}
-                    onMouseDown={(event) => { event.preventDefault(); selectPartNameSuggestion(item.value); }}
-                  >
-                    <span className="autocomplete-val">{item.value}</span>
-                    <span className="autocomplete-count">{item.count}</span>
-                  </button>
-                ))
+                <>
+                  {bikeSuggestions.length > 0 && (
+                    <div className="autocomplete-section" role="group" aria-label="Bikes and vehicles">
+                      <div className="autocomplete-section-label"><Bike size={12} /> Bikes / Vehicles</div>
+                      {bikeSuggestions.map((item, idx) => (
+                        <button
+                          key={`bike-${item.value}`}
+                          type="button"
+                          role="option"
+                          aria-selected={idx === partNameActiveIdx}
+                          className={`autocomplete-item autocomplete-item-bike${idx === partNameActiveIdx ? ' active' : ''}`}
+                          onMouseDown={(event) => { event.preventDefault(); selectBikeSuggestion(item.value); }}
+                        >
+                          <span className="autocomplete-val">{item.value}</span>
+                          <span className="autocomplete-count">{Number(item.count).toLocaleString('en-IN')} parts</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {partNameSuggestions.length > 0 && (
+                    <div className="autocomplete-section" role="group" aria-label="Parts">
+                      <div className="autocomplete-section-label"><Boxes size={12} /> Parts</div>
+                      {partNameSuggestions.map((item, idx) => {
+                        const flatIdx = bikeSuggestions.length + idx;
+                        return (
+                          <button
+                            key={`part-${item.value}`}
+                            type="button"
+                            role="option"
+                            aria-selected={flatIdx === partNameActiveIdx}
+                            className={`autocomplete-item${flatIdx === partNameActiveIdx ? ' active' : ''}`}
+                            onMouseDown={(event) => { event.preventDefault(); selectPartNameSuggestion(item.value); }}
+                          >
+                            <span className="autocomplete-val">{item.value}</span>
+                            <span className="autocomplete-count">{Number(item.count).toLocaleString('en-IN')}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -2971,7 +3037,25 @@ export default function App() {
         </div>
         {hasFilters && <button className="mobile-clear" onClick={clearAllFilters}>Clear filters</button>}
       </div>
-      {isApiMode && partsLoading && <div className="parts-loading-bar" role="status" aria-live="polite">Loading page from database…</div>}
+      {isApiMode && filters.compatibility && (
+        <div className="active-chip-row" role="status" aria-live="polite">
+          <span className="active-bike-chip">
+            <Bike size={13} />
+            <span>Bike: <strong>{filters.compatibility}</strong></span>
+            <button type="button" aria-label="Remove bike filter" onClick={clearCompatFilter}>
+              <X size={13} />
+            </button>
+          </span>
+          <span className="active-chip-hint">Type a part name to narrow inside this bike.</span>
+        </div>
+      )}
+      {isApiMode && partsLoading && <div className="parts-loading-bar" role="status" aria-live="polite">Searching catalog database…</div>}
+      {isApiMode && !partsLoading && !partsError && effectiveApiQuery.trim() && (
+        <div className="parts-loading-bar" role="status" aria-live="polite">
+          {apiTotalParts.toLocaleString('en-IN')} matching part{apiTotalParts === 1 ? '' : 's'} for “{effectiveApiQuery.trim()}”
+          {apiSearchRelaxed ? ' · showing closest matches' : ''}
+        </div>
+      )}
       <div className="table-wrap"><table className="inventory-table"><thead><tr><th><button onClick={() => toggleSort('name')}>PART NAME <ArrowUpDown size={11} /></button></th><th><button onClick={() => toggleSort('number')}>PART NUMBER <ArrowUpDown size={11} /></button></th><th>COMPATIBLE VEHICLE</th><th>CATEGORY</th><th className="align-right"><button onClick={() => toggleSort('quantity')}>QTY / RACK <ArrowUpDown size={11} /></button></th><th className="align-right">PRICES</th><th>STATUS</th><th aria-label="Actions" /></tr></thead><tbody>
         {visible.map((part) => { const status = getPartStatus(part); const compat = isApiMode ? formatCompatibleVehiclesSummary(part, vehicleMap) : { text: part.vehicle, title: part.vehicle }; return <tr key={part.id ?? part.number}>
           <td className="part-cell"><div className="part-name part-name-clamp" title={part.name}>{part.name}</div><div className="part-subline">{part.brand || '—'} <span>·</span> {part.part_type || part.type || '—'}</div>{isApiMode && (part.supplier_name || part.supplier_part_number) && <div className="part-supplier">{[part.supplier_name, part.supplier_part_number && `Sup. #: ${part.supplier_part_number}`].filter(Boolean).join(' · ')}</div>}</td>
@@ -2983,7 +3067,7 @@ export default function App() {
           <td className="status-cell"><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></td>
           <td className="actions-cell"><PartActions part={part} onQuantityChange={changeQuantity} onEdit={openEdit} onDelete={deletePart} stockDisabled={isLoading || adjustingId === part.id || deletingId === part.id} editDisabled={isLoading || adjustingId === part.id || deletingId === part.id} deleteDisabled={isLoading || adjustingId === part.id || deletingId === part.id} showDelete={isOwnerRole} /></td>
         </tr>; })}
-      </tbody></table>{isLoading ? <div className="empty-state"><strong>Loading inventory from database…</strong><span>Checking backend connection.</span></div> : partsLoading && visible.length === 0 ? <div className="empty-state"><strong>Loading parts…</strong><span>Querying database catalog.</span></div> : visible.length === 0 && <div className="empty-state"><Search size={22} /><strong>No matching parts</strong><span>Try a different search or clear the selected filters.</span></div>}</div>
+      </tbody></table>{isLoading ? <div className="empty-state"><strong>Loading inventory from database…</strong><span>Checking backend connection.</span></div> : partsLoading && visible.length === 0 ? <div className="empty-state"><strong>Searching parts…</strong><span>Querying database catalog.</span></div> : partsError ? <div className="empty-state"><Search size={22} /><strong>Search request failed</strong><span>{partsError}</span><button type="button" className="button button-outline" style={{ marginTop: 10 }} onClick={() => loadApiPartsPage().catch(() => {})}>Retry search</button></div> : visible.length === 0 && <div className="empty-state"><Search size={22} /><strong>No matching parts</strong><span>{query.trim() ? 'Check spelling, try fewer words, or remove the bike name.' : 'Try a different search or clear the selected filters.'}</span></div>}</div>
       <div className="mobile-catalog">{visible.map((part) => { const status = getPartStatus(part); const compat = isApiMode ? formatCompatibleVehiclesSummary(part, vehicleMap) : { text: part.vehicle, title: part.vehicle }; return <article className="mobile-part" key={part.id ?? part.number}>
         <div className="mobile-part-head"><div className="part-name">{part.name}</div><span className={`status-pill status-${status.toLowerCase().replaceAll(' ', '-')}`}>{status}</span></div>
         <div className="mobile-detail-rows">
