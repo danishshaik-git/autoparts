@@ -320,12 +320,23 @@ Documented with placeholders in `backend/.env.example`:
 - **`owner`**: full access — sees `purchase_price` and `estimated_reorder_cost`, can create/update/delete master data and parts, and can adjust stock.
 - **`staff`**: can read inventory and master data, add/edit parts, and adjust stock (`+/-`). Cannot delete parts or write master data (`403`). Cannot see `purchase_price` or `estimated_reorder_cost` (returned as `null`). Explicitly sending `purchase_price` on part create/update returns `403`.
 
-### Create a user (local CLI)
+### Create or manage users (local CLI)
 ```sh
+# Create a new user
 cd backend
 .venv/bin/python scripts/create_user.py
+
+# List users (never prints passwords or hashes)
+backend/.venv/bin/python backend/scripts/manage_user.py list
+
+# Reset a user's password (leaves active status unchanged; optional --visible)
+backend/.venv/bin/python backend/scripts/manage_user.py reset-password <username>
+
+# Deactivate / activate a user (refuses to deactivate the last active owner)
+backend/.venv/bin/python backend/scripts/manage_user.py deactivate <username>
+backend/.venv/bin/python backend/scripts/manage_user.py activate <username>
 ```
-Reads username, role (`owner`/`staff`), and password interactively via `getpass`. Never pass passwords in CLI arguments or commit them.
+Reads passwords interactively (never pass passwords in CLI arguments or commit them). With `--visible`, do not screenshot or share the terminal.
 
 ### CORS & frontend note
 CORS allows credentials (`allow_credentials=True`) for Vite origins (`http://localhost:5173`, `http://127.0.0.1:5173`) without wildcards. Until Task G2 wires the frontend login UI and `credentials: 'include'`, the frontend will fall back to offline/local mode because unauthenticated API requests now return `401`.
@@ -415,6 +426,7 @@ To use a different disposable PostgreSQL database, set `TEST_DATABASE_URL` (its 
 
 **Frontend:**
 - `VITE_API_BASE_URL` — production API base URL (HTTPS, no trailing slash).
+- `VITE_ALLOW_OFFLINE_DEMO` — leave unset or `false` in production so an unreachable backend shows **Server unavailable** instead of exposing local/sample buy prices.
 
 ### Production commands
 ```sh

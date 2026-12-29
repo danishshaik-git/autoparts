@@ -6,6 +6,27 @@ import { buildNotesWithDisplayMeta, createCategory, createPart, createStockMovem
 const STORAGE_KEY = 'parts-desk.inventory.v1';
 const HIDE_BUY_PRICES_KEY = 'parts-desk.hide-buy-prices';
 const EMPTY_FILTERS = { type: 'All types', brand: 'All brands', category: 'All categories', status: 'All statuses' };
+const ALLOW_OFFLINE_DEMO =
+  !import.meta.env?.PROD ||
+  String(import.meta.env?.VITE_ALLOW_OFFLINE_DEMO ?? '').toLowerCase() === 'true';
+
+function ServerUnavailableScreen({ onRetry, retrying }) {
+  return (
+    <main className="login-shell">
+      <section className="login-card" aria-labelledby="unavailable-title">
+        <div className="login-brand">
+          <div className="brand-mark"><Orbit size={21} /></div>
+          <div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div>
+        </div>
+        <h1 id="unavailable-title">Server unavailable</h1>
+        <p className="login-copy">Unable to connect to the inventory server right now. Check your connection and try again.</p>
+        <button className="button button-primary login-submit" type="button" disabled={retrying} onClick={onRetry}>
+          {retrying ? 'Retrying…' : 'Retry connection'}
+        </button>
+      </section>
+    </main>
+  );
+}
 
 function readParts() {
   try {
@@ -1950,6 +1971,7 @@ export default function App() {
   const [notice, setNotice] = useState(null);
   const [showManageModal, setShowManageModal] = useState(false);
   const [showReorderModal, setShowReorderModal] = useState(false);
+  const [retryingConnection, setRetryingConnection] = useState(false);
 
   function resetToLogin(message = '') {
     setCurrentUser(null);
@@ -2019,43 +2041,57 @@ export default function App() {
     }
   }
 
-  useEffect(() => {
-    const controller = new AbortController();
-    async function loadFromBackend() {
+  function handleUnavailable() {
+    setApiStatus('offline');
+    setDataMode(ALLOW_OFFLINE_DEMO ? 'offline' : 'unavailable');
+  }
+
+  async function runBackendCheck(signal) {
+    try {
+      const health = await getHealth({ signal, timeoutMs: 4000 });
+      if (signal?.aborted) return;
+      if (health?.status !== 'ok') {
+        handleUnavailable();
+        return;
+      }
+      setApiStatus('connected');
       try {
-        const health = await getHealth({ signal: controller.signal, timeoutMs: 4000 });
-        if (controller.signal.aborted) return;
-        if (health?.status !== 'ok') {
-          setApiStatus('offline');
-          setDataMode('offline');
-          return;
-        }
-        setApiStatus('connected');
-        try {
-          const user = await getCurrentUser({ signal: controller.signal });
-          if (controller.signal.aborted) return;
-          setCurrentUser(user);
-          await refreshApiData(controller.signal);
-          if (controller.signal.aborted) return;
-          setDataMode('api');
-        } catch (authErr) {
-          if (controller.signal.aborted) return;
-          if (authErr?.status === 401) {
-            setCurrentUser(null);
-            setDataMode('login');
-          } else {
-            setApiStatus('offline');
-            setDataMode('offline');
-          }
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setApiStatus('offline');
-          setDataMode('offline');
+        const user = await getCurrentUser({ signal });
+        if (signal?.aborted) return;
+        setCurrentUser(user);
+        await refreshApiData(signal);
+        if (signal?.aborted) return;
+        setDataMode('api');
+      } catch (authErr) {
+        if (signal?.aborted) return;
+        if (authErr?.status === 401) {
+          setCurrentUser(null);
+          setDataMode('login');
+        } else {
+          handleUnavailable();
         }
       }
+    } catch {
+      if (!signal?.aborted) {
+        handleUnavailable();
+      }
     }
-    loadFromBackend();
+  }
+
+  async function retryBackendConnection() {
+    if (retryingConnection) return;
+    setRetryingConnection(true);
+    setApiStatus('checking');
+    try {
+      await runBackendCheck();
+    } finally {
+      setRetryingConnection(false);
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    runBackendCheck(controller.signal);
     return () => controller.abort();
   }, []);
 
@@ -2255,6 +2291,9 @@ export default function App() {
   const modeLabel = isApiMode ? 'Database connected' : isLoading ? 'Checking database...' : 'Offline - local data';
   if (dataMode === 'login') {
     return <LoginScreen onLogin={handleLogin} noticeMessage={loginMessage} />;
+  }
+  if (dataMode === 'unavailable') {
+    return <ServerUnavailableScreen onRetry={retryBackendConnection} retrying={retryingConnection} />;
   }
   return <main className="app-shell">
     <header className="topbar"><a className="brand-mark" href="#top" aria-label="Galaxy AutoParts home"><Orbit size={21} /></a><div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div><div className="topbar-right"><div className="status-indicators"><span className={`api-indicator api-${apiStatus}`} role="status" aria-live="polite" title={`Backend API: ${apiStatus}`}><span /> API {apiStatus}</span><span className={`saved-indicator mode-${dataMode}`}><span /> {modeLabel}</span>{isApiMode && currentUser && <span className="user-pill" title={`Signed in as ${currentUser.username} (${currentUser.role})`}><UserRound size={13} /> {currentUser.username} <small>{currentUser.role}</small></span>}</div><div className="header-actions">{isApiMode && currentUser?.role === 'owner' && <button className="button button-outline" type="button" title="Reorder list" aria-label="Reorder list" onClick={() => setShowReorderModal(true)}><ClipboardList size={15} /><span className="action-label">Reorder</span></button>}{isApiMode && currentUser?.role === 'owner' && <button className="button button-outline" type="button" title="Manage master data" aria-label="Manage master data" onClick={() => setShowManageModal(true)}><Orbit size={15} /><span className="action-label">Manage</span></button>}{isApiMode && <button className="button button-outline" type="button" title="Logout" aria-label="Logout" onClick={handleLogout}><LogOut size={15} /><span className="action-label">Logout</span></button>}<button className="button button-outline" title="Install app" aria-label="Install app" onClick={installApp}><Smartphone size={15} /><span className="action-label">Install</span></button><details className="settings-menu"><summary title="Settings" aria-label="Settings"><Settings2 size={16} /></summary>{isOwnerRole && <label className="settings-option"><input type="checkbox" checked={hideBuyPrices} onChange={(event) => setHideBuyPrices(event.target.checked)} /><Eye size={14} /> Hide buy prices</label>}<button type="button" disabled={isReadOnly} title={isReadOnly ? 'Reset is disabled in database mode' : undefined} onClick={(event) => { event.currentTarget.closest('details').open = false; resetDemoData(); }}><RotateCcw size={14} /> Reset demo data</button></details><button className="button button-primary add-button" disabled={isLoading} title={isLoading ? 'Checking database…' : undefined} onClick={openAdd}><Plus size={17} /><span className="action-label">Add part</span></button></div></div></header>
