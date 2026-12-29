@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpDown, Bike, Boxes, CircleAlert, CircleCheck, CircleOff, Eye, EyeOff, IndianRupee, LogOut, Orbit, Pencil, Plus, RotateCcw, Search, Settings2, SlidersHorizontal, Smartphone, Trash2, UserRound, X } from 'lucide-react';
+import { ArrowUpDown, Bike, Boxes, CircleAlert, CircleCheck, CircleOff, ClipboardList, Download, Eye, EyeOff, IndianRupee, LogOut, Orbit, Pencil, Plus, RotateCcw, Search, Settings2, SlidersHorizontal, Smartphone, Trash2, UserRound, X } from 'lucide-react';
 import { formatRupees, getPartStatus, normalizePart, seedParts } from './data.js';
 import { buildNotesWithDisplayMeta, createCategory, createPart, createStockMovement, createSupplier, createVehicle, deleteCategory, deletePart as deleteApiPart, deleteSupplier, deleteVehicle, getCategories, getCurrentUser, getHealth, getInventorySummary, getParts, getSuppliers, getVehicles, login as loginApi, logout as logoutApi, mapApiPartToUiPart, updateCategory, updatePart, updateSupplier, updateVehicle } from './api.js';
 
@@ -1569,6 +1569,336 @@ function ManageModal({ onClose, onAuthError, onCategoriesChanged }) {
   );
 }
 
+function escapeCsvCell(value) {
+  const str = value === null || value === undefined ? '' : String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function getLocalDateIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function computeReorderRow(part) {
+  const quantity = Number(part.quantity ?? 0);
+  const minimum = Number(part.minimum ?? 0);
+  const status = quantity === 0 ? 'Out of Stock' : 'Low Stock';
+  const suggestedOrderQty = Math.max(minimum * 2 - quantity, minimum);
+  const buyPrice = Number(part.purchasePrice ?? 0);
+  const estimatedLineCost = Math.round(suggestedOrderQty * buyPrice * 100) / 100;
+  return {
+    part,
+    quantity,
+    minimum,
+    status,
+    suggestedOrderQty,
+    buyPrice,
+    estimatedLineCost,
+    supplierDisplay: part.supplier_name || 'No supplier',
+  };
+}
+
+function ReorderModal({ parts, onClose, onRefresh }) {
+  const [search, setSearch] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+
+  const reorderRows = useMemo(() => {
+    const rows = parts
+      .filter((part) => part.is_active !== false && Number(part.quantity ?? 0) <= Number(part.minimum ?? 0))
+      .map(computeReorderRow);
+    rows.sort((a, b) => {
+      if (a.status !== b.status) {
+        return a.status === 'Out of Stock' ? -1 : 1;
+      }
+      const aHasSup = Boolean(a.part.supplier_name);
+      const bHasSup = Boolean(b.part.supplier_name);
+      if (aHasSup !== bHasSup) return aHasSup ? -1 : 1;
+      const supCmp = a.supplierDisplay.localeCompare(b.supplierDisplay);
+      if (supCmp !== 0) return supCmp;
+      const nameCmp = String(a.part.name).localeCompare(String(b.part.name));
+      if (nameCmp !== 0) return nameCmp;
+      return String(a.part.number).localeCompare(String(b.part.number));
+    });
+    return rows;
+  }, [parts]);
+
+  const totals = useMemo(() => {
+    let outOfStock = 0;
+    let lowStock = 0;
+    let totalCost = 0;
+    for (const row of reorderRows) {
+      if (row.status === 'Out of Stock') outOfStock += 1;
+      else lowStock += 1;
+      totalCost += row.estimatedLineCost;
+    }
+    return {
+      count: reorderRows.length,
+      outOfStock,
+      lowStock,
+      totalCost: Math.round(totalCost * 100) / 100,
+    };
+  }, [reorderRows]);
+
+  const filteredRows = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return reorderRows;
+    return reorderRows.filter((row) =>
+      [row.part.name, row.part.number, row.part.category, row.supplierDisplay, row.part.supplier_part_number]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(term)
+    );
+  }, [reorderRows, search]);
+
+  const filteredSubtotal = useMemo(() => {
+    let sum = 0;
+    for (const row of filteredRows) sum += row.estimatedLineCost;
+    return Math.round(sum * 100) / 100;
+  }, [filteredRows]);
+
+  const isFiltered = search.trim() !== '';
+
+  async function handleRefresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    setError('');
+    try {
+      await onRefresh();
+    } catch (err) {
+      setError(formatApiErrorDetail(err, 'Could not refresh reorder list.'));
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  function downloadCsv() {
+    if (filteredRows.length === 0) return;
+    const headers = [
+      'part_name',
+      'part_number',
+      'category',
+      'supplier',
+      'supplier_part_number',
+      'rack_location',
+      'quantity',
+      'minimum_stock',
+      'suggested_order_quantity',
+      'purchase_price',
+      'estimated_line_cost',
+      'status',
+    ];
+    const lines = [headers.join(',')];
+    for (const row of filteredRows) {
+      lines.push(
+        [
+          row.part.name,
+          row.part.number,
+          row.part.category,
+          row.supplierDisplay,
+          row.part.supplier_part_number ?? '',
+          row.part.rack ?? '',
+          row.quantity,
+          row.minimum,
+          row.suggestedOrderQty,
+          row.buyPrice.toFixed(2),
+          row.estimatedLineCost.toFixed(2),
+          row.status,
+        ]
+          .map(escapeCsvCell)
+          .join(',')
+      );
+    }
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `galaxy-autoparts-reorder-${getLocalDateIso()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="part-modal reorder-modal" role="dialog" aria-modal="true" aria-labelledby="reorder-title">
+        <div className="modal-heading">
+          <div>
+            <span className="eyebrow">PURCHASING</span>
+            <h2 id="reorder-title">Reorder list</h2>
+          </div>
+          <button className="icon-button" type="button" onClick={onClose} aria-label="Close reorder list">
+            <X size={19} />
+          </button>
+        </div>
+
+        <div className="reorder-summary">
+          <div className="reorder-stat">
+            <span>Parts to reorder</span>
+            <strong>{totals.count}</strong>
+          </div>
+          <div className="reorder-stat stat-red">
+            <span>Out of stock</span>
+            <strong>{totals.outOfStock}</strong>
+          </div>
+          <div className="reorder-stat stat-amber">
+            <span>Low stock</span>
+            <strong>{totals.lowStock}</strong>
+          </div>
+          <div className="reorder-stat stat-total">
+            <span>Est. reorder cost</span>
+            <strong>₹{formatRupees(totals.totalCost)}</strong>
+          </div>
+        </div>
+
+        {error && (
+          <div className="feedback-notice manage-feedback feedback-error" role="alert">
+            <span>{error}</span>
+            <button type="button" className="notice-dismiss" aria-label="Dismiss error" onClick={() => setError('')}>
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        <div className="manage-toolbar reorder-toolbar">
+          <label className="search-box manage-search">
+            <Search size={15} />
+            <input
+              aria-label="Search reorder list"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Filter by name, part no., category or supplier"
+            />
+          </label>
+          <div className="reorder-toolbar-actions">
+            <button className="button button-outline" type="button" disabled={refreshing} onClick={handleRefresh}>
+              <RotateCcw size={14} /> {refreshing ? 'Refreshing…' : 'Refresh'}
+            </button>
+            <button className="button button-primary" type="button" disabled={filteredRows.length === 0} onClick={downloadCsv}>
+              <Download size={14} /> Download CSV
+            </button>
+          </div>
+        </div>
+
+        {isFiltered && (
+          <p className="reorder-filtered-note" role="status">
+            Showing <strong>{filteredRows.length}</strong> of <strong>{totals.count}</strong> reorder parts · Filtered subtotal: <strong>₹{formatRupees(filteredSubtotal)}</strong>
+          </p>
+        )}
+
+        {reorderRows.length === 0 ? (
+          <div className="manage-state">
+            <strong>Nothing needs reorder right now.</strong>
+            <span>All active parts are above their minimum stock levels.</span>
+          </div>
+        ) : filteredRows.length === 0 ? (
+          <div className="manage-state">
+            <strong>No matching reorder parts</strong>
+            <span>Try a different search term.</span>
+          </div>
+        ) : (
+          <>
+            <div className="reorder-table-wrap">
+              <table className="reorder-table">
+                <thead>
+                  <tr>
+                    <th>PART</th>
+                    <th>CATEGORY</th>
+                    <th>SUPPLIER</th>
+                    <th>RACK</th>
+                    <th className="align-right">QTY / MIN</th>
+                    <th className="align-right">ORDER QTY</th>
+                    <th className="align-right">BUY</th>
+                    <th className="align-right">EST. COST</th>
+                    <th>STATUS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRows.map((row) => (
+                    <tr key={row.part.id ?? row.part.number}>
+                      <td>
+                        <div className="part-name">{row.part.name}</div>
+                        <code>{row.part.number}</code>
+                      </td>
+                      <td>{row.part.category || '—'}</td>
+                      <td>
+                        <div className="reorder-supplier">{row.supplierDisplay}</div>
+                        {row.part.supplier_part_number && (
+                          <div className="part-supplier">Sup. #: {row.part.supplier_part_number}</div>
+                        )}
+                      </td>
+                      <td><span className="rack-label">{row.part.rack || '—'}</span></td>
+                      <td className="align-right">
+                        <span className={`quantity ${row.quantity === 0 ? 'quantity-empty' : ''}`}>
+                          {row.quantity}<span> / {row.minimum}</span>
+                        </span>
+                      </td>
+                      <td className="align-right"><strong>{row.suggestedOrderQty}</strong></td>
+                      <td className="align-right price-cell">₹{formatRupees(row.buyPrice)}</td>
+                      <td className="align-right price-cell"><strong>₹{formatRupees(row.estimatedLineCost)}</strong></td>
+                      <td>
+                        <span className={`status-pill status-${row.status.toLowerCase().replaceAll(' ', '-')}`}>
+                          {row.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="reorder-cards">
+              {filteredRows.map((row) => (
+                <article className="manage-card reorder-card" key={row.part.id ?? row.part.number}>
+                  <div className="manage-card-main">
+                    <div className="manage-card-head">
+                      <strong>{row.part.name}</strong>
+                      <span className={`status-pill status-${row.status.toLowerCase().replaceAll(' ', '-')}`}>
+                        {row.status}
+                      </span>
+                    </div>
+                    <div className="manage-card-meta">
+                      <span><code>{row.part.number}</code></span>
+                      {row.part.category && <span>{row.part.category}</span>}
+                      <span>Supplier: {row.supplierDisplay}</span>
+                      {row.part.supplier_part_number && <span>Sup. #: {row.part.supplier_part_number}</span>}
+                      <span>Rack: {row.part.rack || '—'}</span>
+                    </div>
+                    <div className="reorder-card-grid">
+                      <span>QTY / MIN<b>{row.quantity} / {row.minimum}</b></span>
+                      <span>ORDER QTY<b>{row.suggestedOrderQty}</b></span>
+                      <span>BUY<b>₹{formatRupees(row.buyPrice)}</b></span>
+                      <span>EST. COST<b>₹{formatRupees(row.estimatedLineCost)}</b></span>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </>
+        )}
+
+        <p className="reorder-footnote">
+          Sorted out of stock first, then low stock (within each by supplier, then part name). Order qty = max(min × 2 − qty, min).
+        </p>
+
+        <div className="modal-actions">
+          <button className="button button-outline" type="button" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function Filter({ label, value, options, onChange }) {
   return <label className="select-filter"><span>{label}</span><select value={value} onChange={(event) => onChange(event.target.value)}>{options.map((option) => <option key={option}>{option}</option>)}</select></label>;
 }
@@ -1619,6 +1949,7 @@ export default function App() {
   const [deletingId, setDeletingId] = useState(null);
   const [notice, setNotice] = useState(null);
   const [showManageModal, setShowManageModal] = useState(false);
+  const [showReorderModal, setShowReorderModal] = useState(false);
 
   function resetToLogin(message = '') {
     setCurrentUser(null);
@@ -1631,6 +1962,7 @@ export default function App() {
     setApiSummary(null);
     setShowForm(false);
     setShowManageModal(false);
+    setShowReorderModal(false);
     setEditing(null);
     setNotice(null);
     setLoginMessage(message);
@@ -1925,7 +2257,7 @@ export default function App() {
     return <LoginScreen onLogin={handleLogin} noticeMessage={loginMessage} />;
   }
   return <main className="app-shell">
-    <header className="topbar"><a className="brand-mark" href="#top" aria-label="Galaxy AutoParts home"><Orbit size={21} /></a><div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div><div className="topbar-right"><div className="status-indicators"><span className={`api-indicator api-${apiStatus}`} role="status" aria-live="polite" title={`Backend API: ${apiStatus}`}><span /> API {apiStatus}</span><span className={`saved-indicator mode-${dataMode}`}><span /> {modeLabel}</span>{isApiMode && currentUser && <span className="user-pill" title={`Signed in as ${currentUser.username} (${currentUser.role})`}><UserRound size={13} /> {currentUser.username} <small>{currentUser.role}</small></span>}</div><div className="header-actions">{isApiMode && currentUser?.role === 'owner' && <button className="button button-outline" type="button" title="Manage master data" aria-label="Manage master data" onClick={() => setShowManageModal(true)}><Orbit size={15} /><span className="action-label">Manage</span></button>}{isApiMode && <button className="button button-outline" type="button" title="Logout" aria-label="Logout" onClick={handleLogout}><LogOut size={15} /><span className="action-label">Logout</span></button>}<button className="button button-outline" title="Install app" aria-label="Install app" onClick={installApp}><Smartphone size={15} /><span className="action-label">Install</span></button><details className="settings-menu"><summary title="Settings" aria-label="Settings"><Settings2 size={16} /></summary>{isOwnerRole && <label className="settings-option"><input type="checkbox" checked={hideBuyPrices} onChange={(event) => setHideBuyPrices(event.target.checked)} /><Eye size={14} /> Hide buy prices</label>}<button type="button" disabled={isReadOnly} title={isReadOnly ? 'Reset is disabled in database mode' : undefined} onClick={(event) => { event.currentTarget.closest('details').open = false; resetDemoData(); }}><RotateCcw size={14} /> Reset demo data</button></details><button className="button button-primary add-button" disabled={isLoading} title={isLoading ? 'Checking database…' : undefined} onClick={openAdd}><Plus size={17} /><span className="action-label">Add part</span></button></div></div></header>
+    <header className="topbar"><a className="brand-mark" href="#top" aria-label="Galaxy AutoParts home"><Orbit size={21} /></a><div className="brand-name">Galaxy <span>AutoParts</span><small>INVENTORY</small></div><div className="topbar-right"><div className="status-indicators"><span className={`api-indicator api-${apiStatus}`} role="status" aria-live="polite" title={`Backend API: ${apiStatus}`}><span /> API {apiStatus}</span><span className={`saved-indicator mode-${dataMode}`}><span /> {modeLabel}</span>{isApiMode && currentUser && <span className="user-pill" title={`Signed in as ${currentUser.username} (${currentUser.role})`}><UserRound size={13} /> {currentUser.username} <small>{currentUser.role}</small></span>}</div><div className="header-actions">{isApiMode && currentUser?.role === 'owner' && <button className="button button-outline" type="button" title="Reorder list" aria-label="Reorder list" onClick={() => setShowReorderModal(true)}><ClipboardList size={15} /><span className="action-label">Reorder</span></button>}{isApiMode && currentUser?.role === 'owner' && <button className="button button-outline" type="button" title="Manage master data" aria-label="Manage master data" onClick={() => setShowManageModal(true)}><Orbit size={15} /><span className="action-label">Manage</span></button>}{isApiMode && <button className="button button-outline" type="button" title="Logout" aria-label="Logout" onClick={handleLogout}><LogOut size={15} /><span className="action-label">Logout</span></button>}<button className="button button-outline" title="Install app" aria-label="Install app" onClick={installApp}><Smartphone size={15} /><span className="action-label">Install</span></button><details className="settings-menu"><summary title="Settings" aria-label="Settings"><Settings2 size={16} /></summary>{isOwnerRole && <label className="settings-option"><input type="checkbox" checked={hideBuyPrices} onChange={(event) => setHideBuyPrices(event.target.checked)} /><Eye size={14} /> Hide buy prices</label>}<button type="button" disabled={isReadOnly} title={isReadOnly ? 'Reset is disabled in database mode' : undefined} onClick={(event) => { event.currentTarget.closest('details').open = false; resetDemoData(); }}><RotateCcw size={14} /> Reset demo data</button></details><button className="button button-primary add-button" disabled={isLoading} title={isLoading ? 'Checking database…' : undefined} onClick={openAdd}><Plus size={17} /><span className="action-label">Add part</span></button></div></div></header>
     <section className="page-heading" id="top"><div className="heading-copy"><span className="eyebrow"><Bike size={14} /> GALAXY AUTOPARTS SHOP</span><h1>Inventory</h1><p>Know what’s on the shelf, what needs a reorder, and where every part lives.</p></div>{isOwnerRole ? <div className="heading-meta"><span>EST. REORDER COST</span><strong>{isLoading ? '—' : `₹${formatRupees(estimatedReorderCost)}`} <small>to restock</small></strong></div> : <div className="heading-meta"><span>ACCESS LEVEL</span><strong>Staff <small>sell prices only</small></strong></div>}</section>
     <section className="summary-grid" aria-label="Inventory summary">
       <SummaryCard title="Total parts" value={isLoading ? '—' : summary.total} note="Across all categories" tone="tone-neutral" icon={Boxes} /><SummaryCard title="Available" value={isLoading ? '—' : summary.Available} note="Above minimum stock" tone="tone-green" icon={CircleCheck} /><SummaryCard title="Low stock" value={isLoading ? '—' : summary['Low Stock']} note="Reorder recommended" tone="tone-amber" icon={CircleAlert} /><SummaryCard title="Out of stock" value={isLoading ? '—' : summary['Out of Stock']} note="Needs replenishment" tone="tone-red" icon={CircleOff} />
@@ -1954,6 +2286,7 @@ export default function App() {
     <footer className="app-footer"><span>GALAXY AUTOPARTS <span className="footer-dot">·</span> SAMPLE CATALOG</span><span>Reference prices only. Confirm supplier rates before purchase.</span></footer>
     {showForm && <PartForm initialPart={editing} existingParts={parts} isApiMode={isApiMode} canEditBuyPrice={isOwnerRole} apiCategories={apiCategories} apiSuppliers={apiSuppliers} suppliersLoaded={suppliersLoaded} apiVehicles={apiVehicles} vehiclesLoaded={vehiclesLoaded} isSaving={isSaving} onClose={closeForm} onSave={savePart} />}
     {showManageModal && isApiMode && currentUser?.role === 'owner' && <ManageModal onClose={closeManageModal} onAuthError={handleApiError} onCategoriesChanged={setApiCategories} />}
+    {showReorderModal && isApiMode && currentUser?.role === 'owner' && <ReorderModal parts={apiParts} onClose={() => setShowReorderModal(false)} onRefresh={() => refreshApiData().catch((err) => { if (!handleApiError(err)) throw err; })} />}
     {showInstallHelp && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setShowInstallHelp(false)}><section className="part-modal install-modal" role="dialog" aria-modal="true" aria-labelledby="install-title"><div className="modal-heading"><div><span className="eyebrow">GALAXY AUTOPARTS</span><h2 id="install-title">Install on your device</h2></div><button className="icon-button" onClick={() => setShowInstallHelp(false)} aria-label="Close install help"><X size={19} /></button></div><p><strong>iPhone or iPad:</strong> open this page in Safari, tap Share, then choose Add to Home Screen.</p><p><strong>Android:</strong> open this page in Chrome and choose Install app from the browser menu.</p><p><strong>Computer:</strong> use the install icon in your browser’s address bar when available.</p><div className="modal-actions"><button className="button button-primary" onClick={() => setShowInstallHelp(false)}>Done</button></div></section></div>}
   </main>;
 }
