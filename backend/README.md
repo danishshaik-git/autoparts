@@ -402,3 +402,34 @@ To use a different disposable PostgreSQL database, set `TEST_DATABASE_URL` (its 
 - Stock movement sign rules (`stock_in`/`return` positive, `sale`/`damage` negative, `adjustment` nonzero) and oversell `409` rollback protection.
 - Inventory summary status counts (including quantity `0`) and reorder cost formula.
 - Conflict (`409`) protection for deleting referenced categories/suppliers/vehicles/parts and duplicate part numbers, category names, and supplier GSTINs.
+
+## Production Deployment Checklist (Task L2)
+
+### Required environment variables
+**Backend:**
+- `DATABASE_URL` — PostgreSQL connection string (use TLS/SSL on managed hosts).
+- `AUTH_SECRET_KEY` — random secret, **at least 32 characters** (placeholders rejected at startup).
+- `APP_ENV=production` — enables fail-fast production checks and defaults session cookies to `Secure`.
+- `CORS_ALLOWED_ORIGINS` — comma-separated explicit HTTPS frontend origins (no `*` wildcards allowed with credentials).
+- `AUTH_COOKIE_SECURE` — leave unset in production (or set `true`). Setting `false` when `APP_ENV=production` fails startup.
+
+**Frontend:**
+- `VITE_API_BASE_URL` — production API base URL (HTTPS, no trailing slash).
+
+### Production commands
+```sh
+# Backend
+cd backend
+pip install -r requirements.txt
+alembic upgrade head
+uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}
+
+# Frontend (from project root)
+npm ci
+npm run build
+```
+
+### Important safety notes
+- **Never run `seed_catalog.py --apply` on production** — it contains 111 sample parts and prices.
+- **Same-site deployment:** session cookies use `HttpOnly` + `SameSite=Lax`. Host the frontend and API on the same registrable domain (or proxy `/api` under the frontend origin) so browsers reliably send the session cookie.
+- **Login rate limiting:** must be configured at the platform/reverse proxy layer (or added in a follow-up task) before public internet exposure.

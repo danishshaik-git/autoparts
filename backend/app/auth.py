@@ -16,16 +16,23 @@ from app.models import User
 COOKIE_NAME = "gap_session"
 JWT_ALGORITHM = "HS256"
 MIN_SECRET_LENGTH = 32
+_PLACEHOLDER_MARKERS = ("replace-with", "changeme", "change-me", "example-secret")
 
 _password_hasher = PasswordHasher()
 
 
 def get_auth_secret_key() -> str:
-    secret = os.getenv("AUTH_SECRET_KEY", "")
+    secret = os.getenv("AUTH_SECRET_KEY", "").strip()
     if not secret or len(secret) < MIN_SECRET_LENGTH:
         raise RuntimeError(
             f"AUTH_SECRET_KEY environment variable is missing or shorter than "
             f"{MIN_SECRET_LENGTH} characters. Set it in backend/.env or the environment."
+        )
+    lowered = secret.lower()
+    if any(marker in lowered for marker in _PLACEHOLDER_MARKERS):
+        raise RuntimeError(
+            "AUTH_SECRET_KEY is still set to a placeholder value. "
+            "Replace it with a strong random secret."
         )
     return secret
 
@@ -39,7 +46,22 @@ def get_token_expire_minutes() -> int:
         return 480
 
 
+def validate_cookie_settings() -> None:
+    app_env = os.getenv("APP_ENV", "development").strip().lower()
+    explicit = os.getenv("AUTH_COOKIE_SECURE", "").strip().lower()
+    if app_env == "production" and explicit in ("false", "0", "no"):
+        raise RuntimeError(
+            "AUTH_COOKIE_SECURE must not be false when APP_ENV=production."
+        )
+
+
+def validate_auth_config() -> None:
+    get_auth_secret_key()
+    validate_cookie_settings()
+
+
 def is_cookie_secure() -> bool:
+    validate_cookie_settings()
     explicit = os.getenv("AUTH_COOKIE_SECURE", "").strip().lower()
     if explicit in ("true", "1", "yes"):
         return True
