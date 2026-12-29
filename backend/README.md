@@ -456,8 +456,12 @@ One Docker web service serves both the built frontend (`dist/`) and the FastAPI 
 ### Packaging files
 - `Dockerfile` — multi-stage build (`node:24-slim` runs `npm ci && npm run build`; `python:3.14-slim` installs `backend/requirements.txt`, copies `backend/` and `dist/`).
 - `.dockerignore` — excludes `.git`, `node_modules`, `dist`, `.venv`, tests, backups, and `.env*` files.
-- `backend/scripts/start_prod.sh` — runs `alembic upgrade head`, then `exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}" --workers 1`. Fails fast if migrations or startup config fail. **Never runs `seed_catalog.py`.**
-- `render.yaml` — Blueprint for `galaxy-autoparts-web` + `galaxy-autoparts-db` (no secrets or plan prices hardcoded).
+- `backend/scripts/start_prod.sh` — runs `alembic upgrade head`, then `python scripts/bootstrap.py` (no-op unless bootstrap env vars are set), then `exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-8000}" --workers 1`.
+- `render.yaml` — Blueprint for `galaxy-autoparts-web` + `galaxy-autoparts-db` on `plan: free` in `region: singapore` (no secrets or plan prices hardcoded).
+
+### Render Free limitations (test/demo only)
+- Free web services **sleep after inactivity** (cold start on next request) and have **no Shell/SSH or one-off jobs**.
+- Free PostgreSQL databases **expire after 30 days** (plus Render's grace period). **Upgrade to paid plans with automated backups before storing real shop data.**
 
 ### Required Render environment variables
 - `APP_ENV=production`
@@ -468,22 +472,14 @@ One Docker web service serves both the built frontend (`dist/`) and the FastAPI 
 - `LOGIN_MAX_FAILED_ATTEMPTS=5`
 - `LOGIN_WINDOW_MINUTES=15`
 - `TRUST_PROXY_HEADERS` — default `false`. Enable (`true`) only after confirming Render's edge proxy overwrites `X-Forwarded-For` cleanly so attackers cannot spoof IPs.
+- `BOOTSTRAP_OWNER_USERNAME` — initial owner username (used only when `users` table is empty).
+- `BOOTSTRAP_OWNER_PASSWORD` — initial owner password (min 8 chars; never logged).
+- `BOOTSTRAP_CATALOG_ONLY` — set `true` once for initial catalog-only seed (zero stock/prices, blank supplier/rack), then set back to `false`.
 - `VITE_ALLOW_OFFLINE_DEMO` — leave **unset / false** at build time so unreachable API shows **Server unavailable** instead of sample buy prices.
 
 ### Remaining manual Render steps
-1. Sign in to Render and connect this GitHub repo; create services from `render.yaml` (choose a paid single instance + PostgreSQL plan with automated backups).
-2. Set `CORS_ALLOWED_ORIGINS` to the exact `https://<service>.onrender.com` URL after creation.
-3. Confirm first deploy passes `/health` and migrations succeed cleanly on an empty database.
-4. Open a one-off Render Shell and create the real owner and staff accounts interactively:
-   ```sh
-   cd /app/backend
-   python scripts/create_user.py
-   ```
-5. Optionally run the **one-time catalog-only seed** (never auto-run at startup; zero stock/prices, no supplier/rack/compatibility links):
-   ```sh
-   cd /app/backend
-   python scripts/seed_catalog.py --catalog-only          # dry-run first
-   python scripts/seed_catalog.py --catalog-only --apply  # apply once after review
-   ```
-   Verify the summary shows total catalog count, `0` available, `0` low stock, all out of stock, and `₹0` estimated reorder cost before stocking real items. Rerunning is safe and never overwrites existing parts.
-6. Smoke-test login, staff price masking, editing/stocking a part, and mobile layout on a phone.
+1. Sign in to Render and connect this GitHub repo; create services from `render.yaml` (free tier in Singapore for initial test/demo).
+2. Set `CORS_ALLOWED_ORIGINS` to the exact `https://<service>.onrender.com` URL, plus `BOOTSTRAP_OWNER_USERNAME`, `BOOTSTRAP_OWNER_PASSWORD`, and `BOOTSTRAP_CATALOG_ONLY=true` if you want the zeroed catalog seeded on first boot.
+3. Confirm deploy passes `/health`, log in as owner, and verify the catalog summary (`0` available / `0` low / all out of stock / `₹0` reorder cost when catalog-only bootstrap was enabled).
+4. **Immediately after first successful login/verify:** remove `BOOTSTRAP_OWNER_PASSWORD` from Render env vars and set `BOOTSTRAP_CATALOG_ONLY=false` (or remove it), then redeploy/restart.
+5. Smoke-test staff masking, editing/stocking a part, and mobile layout on a phone.

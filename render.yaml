@@ -1,11 +1,15 @@
 # Render Blueprint for Galaxy AutoParts (single-origin web service + managed PostgreSQL).
-# Plan sizes/pricing are intentionally omitted; select appropriate paid plans in Render UI.
+# Configured for Render Free demo/testing tier in Singapore (nearest region to Hyderabad).
+# Free PostgreSQL expires after 30 days and Free web services sleep after inactivity.
+# Upgrade to paid plans with automated backups before storing real shop production data.
 # Never commit real secret values or passwords to this file.
 
 services:
   - type: web
     name: galaxy-autoparts-web
     runtime: docker
+    plan: free
+    region: singapore
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     numInstances: 1
@@ -30,8 +34,17 @@ services:
       # Default false. Only set true if you confirm Render's proxy overwrites X-Forwarded-For cleanly.
       - key: TRUST_PROXY_HEADERS
         value: "false"
+      # One-time Render Free bootstrap (remove BOOTSTRAP_OWNER_PASSWORD after first successful login).
+      - key: BOOTSTRAP_OWNER_USERNAME
+        sync: false
+      - key: BOOTSTRAP_OWNER_PASSWORD
+        sync: false
+      - key: BOOTSTRAP_CATALOG_ONLY
+        value: "false"
 
 databases:
   - name: galaxy-autoparts-db
+    plan: free
+    region: singapore
     databaseName: galaxy_autoparts
     user: galaxy_autoparts
